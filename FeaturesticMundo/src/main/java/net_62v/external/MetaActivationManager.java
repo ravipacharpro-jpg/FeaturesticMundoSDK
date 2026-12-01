@@ -53,9 +53,8 @@ public final class MetaActivationManager {
                 net_62v.external.security.IntegrityAttestation.Proof proof =
                         net_62v.external.security.IntegrityAttestation.build(ctx, nonce, "MundoSDK");
 
-                // Telemetry — report SDK activation to Box Panel like FeaturesticBox
+                // Telemetry init (activation event reported after ticket is ready)
                 com.featurestic.mundo.telemetry.MundoTelemetry.init(ctx, key);
-                com.featurestic.mundo.telemetry.MundoTelemetry.event("MUNDO_ACTIVATION", "ok ticket=" + (ticket.isEmpty() ? "none" : "signed"));
 
                 // STEP 1: Key Panel /connect — validates key + integrity, issues signed stream ticket
                 String kpBody = "game=com.pubg.imobile"
@@ -93,6 +92,7 @@ public final class MetaActivationManager {
                     MundoEngine.setActivationResult(false, "Key Panel error: " + te.getMessage(), "", "", "com.pubg.imobile", "");
                     return;
                 } finally { if (kpc != null) kpc.disconnect(); }
+                com.featurestic.mundo.telemetry.MundoTelemetry.event("MUNDO_ACTIVATION", "ok ticket=" + (ticket.isEmpty() ? "none" : "signed"));
 
                 // STEP 2: Box Panel (FeaturesticBox) — activate with signed ticket + integrity proof
                 String body = "game=com.pubg.imobile"
