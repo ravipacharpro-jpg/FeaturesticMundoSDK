@@ -48,16 +48,50 @@ public final class MetaActivationManager {
                     if (aid != null && !aid.isEmpty()) serial = aid;
                 }
 
+                // STEP 1: Key Panel /connect — validates key + integrity, issues signed stream ticket
+                String kpBody = "game=com.pubg.imobile"
+                        + "&user_key=" + URLEncoder.encode(key, "UTF-8")
+                        + "&serial=" + URLEncoder.encode(serial, "UTF-8")
+                        + "&slug=mundo-loader"
+                        + "&integrity_nonce=" + URLEncoder.encode(nonce, "UTF-8")
+                        + "&dex_sha256=" + URLEncoder.encode(proof.dexSha256, "UTF-8")
+                        + "&hook_flags=" + URLEncoder.encode(proof.hookFlags, "UTF-8");
+                String ticket = "";
+                HttpURLConnection kpc = null;
+                try {
+                    kpc = (HttpURLConnection) new URL("https://featurestic-key-panel.vercel.app/connect").openConnection();
+                    kpc.setRequestMethod("POST");
+                    kpc.setConnectTimeout(12000);
+                    kpc.setReadTimeout(12000);
+                    kpc.setDoOutput(true);
+                    kpc.setRequestProperty("Content-Type", "application/x-www-form-urlencoded");
+                    kpc.setRequestProperty("X-Integrity-Nonce", nonce);
+                    kpc.setRequestProperty("X-Dex-Sha256", proof.dexSha256);
+                    kpc.setRequestProperty("X-Hook-Flags", proof.hookFlags);
+                    kpc.getOutputStream().write(kpBody.getBytes(StandardCharsets.UTF_8));
+                    BufferedReader kbr = new BufferedReader(new InputStreamReader(kpc.getInputStream(), StandardCharsets.UTF_8));
+                    StringBuilder ksb = new StringBuilder(); String kl;
+                    while ((kl = kbr.readLine()) != null) ksb.append(kl);
+                    kbr.close();
+                    JSONObject kj = new JSONObject(ksb.toString());
+                    if (!kj.optBoolean("status", false)) {
+                        String msg = kj.optString("reason", "Key Panel authentication failed");
+                        MundoEngine.setActivationResult(false, msg, "", "", "com.pubg.imobile", "");
+                        return;
+                    }
+                    ticket = kj.optJSONObject("data") != null ? kj.optJSONObject("data").optString("stream_ticket", "") : "";
+                } catch (Throwable te) {
+                    MundoEngine.setActivationResult(false, "Key Panel error: " + te.getMessage(), "", "", "com.pubg.imobile", "");
+                    return;
+                } finally { if (kpc != null) kpc.disconnect(); }
+
+                // STEP 2: Box Panel (FeaturesticBox) — activate with signed ticket + integrity proof
                 String body = "game=com.pubg.imobile"
                         + "&user_key=" + URLEncoder.encode(key, "UTF-8")
                         + "&package=" + URLEncoder.encode(pkg, "UTF-8")
-                        + "&serial=" + URLEncoder.encode(serial, "UTF-8");
-
-                // Runtime integrity proof for SDK activation
-                String nonce = fetchIntegrityNonce(ctx);
-                net_62v.external.security.IntegrityAttestation.Proof proof =
-                        net_62v.external.security.IntegrityAttestation.build(ctx, nonce, "MundoSDK");
-                body += "&integrity_nonce=" + URLEncoder.encode(nonce, "UTF-8")
+                        + "&serial=" + URLEncoder.encode(serial, "UTF-8")
+                        + "&stream_ticket=" + URLEncoder.encode(ticket, "UTF-8")
+                        + "&integrity_nonce=" + URLEncoder.encode(nonce, "UTF-8")
                         + "&dex_sha256=" + URLEncoder.encode(proof.dexSha256, "UTF-8")
                         + "&hook_flags=" + URLEncoder.encode(proof.hookFlags, "UTF-8");
 
