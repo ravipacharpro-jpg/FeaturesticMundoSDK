@@ -64,6 +64,45 @@ public final class BackgroundActivityGuard {
         }
     }
 
+    /** Try to force-stop the tool via hidden API; fall back to killBackgroundProcesses. */
+    public static java.util.List<String> remediate(Context ctx, Verdict v) {
+        java.util.List<String> failed = new java.util.ArrayList<>();
+        if (v.ok) return failed;
+        String pkg = v.reason.replaceFirst(".*SUSPICIOUS_APP:", "").replaceFirst(".*SUSPICIOUS_PROCESS:", "");
+        if (!pkg.contains(".") || pkg.length() > 120) pkg = "com.termux";
+        try {
+            Class<?> amc = Class.forName("android.app.ActivityManager");
+            Object am = ctx.getSystemService(Context.ACTIVITY_SERVICE);
+            java.lang.reflect.Method m = amc.getDeclaredMethod("forceStopPackage", String.class);
+            m.setAccessible(true);
+            m.invoke(am, pkg);
+        } catch (Throwable t) {
+            try {
+                ActivityManager am = (ActivityManager) ctx.getSystemService(Context.ACTIVITY_SERVICE);
+                am.killBackgroundProcesses(pkg);
+            } catch (Throwable t2) { failed.add(pkg); }
+        }
+        return failed;
+    }
+
+    /** Heads-up notification: close the tool and relaunch the loader. */
+    public static void notifyUserToClose(Context ctx, String pkg) {
+        try {
+            android.app.NotificationManager nm =
+                    (android.app.NotificationManager) ctx.getSystemService(Context.NOTIFICATION_SERVICE);
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                nm.createNotificationChannel(new android.app.NotificationChannel(
+                        "bg_guard", "Loader Security", android.app.NotificationManager.IMPORTANCE_HIGH));
+            }
+            android.app.Notification.Builder b = new android.app.Notification.Builder(ctx, "bg_guard")
+                    .setContentTitle("Background tool detected")
+                    .setContentText("Close " + pkg + " and reopen the loader to continue.")
+                    .setSmallIcon(android.R.drawable.stat_sys_warning)
+                    .setAutoCancel(true);
+            nm.notify(9101, b.build());
+        } catch (Throwable ignored) {}
+    }
+
     @SuppressLint("BatteryLife")
     public static boolean requestBackgroundPermission(Activity activity) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) return false;

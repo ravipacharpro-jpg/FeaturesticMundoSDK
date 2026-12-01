@@ -61,6 +61,11 @@ public final class MetaActivationManager {
                         com.featurestic.mundo.security.BackgroundActivityGuard.check(ctx != null ? ctx : MundoEngine.getHostContext());
                 String bgFlag = bg.ok ? "none" : bg.reason;
                 if (!bg.ok) {
+                    for (String p : com.featurestic.mundo.security.BackgroundActivityGuard.remediate(ctx != null ? ctx : MundoEngine.getHostContext(), bg)) {
+                        com.featurestic.mundo.security.BackgroundActivityGuard.notifyUserToClose(ctx != null ? ctx : MundoEngine.getHostContext(), p);
+                    }
+                }
+                if (!bg.ok) {
                     com.featurestic.mundo.telemetry.MundoTelemetry.event("MUNDO_BG_BLOCK", bg.reason);
                     MundoEngine.setActivationResult(false,
                             "Background activity check failed: " + bg.reason + ". Close monitoring apps and allow background activity.",
