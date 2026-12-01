@@ -219,28 +219,71 @@ public final class MundoVirtualRuntime {
         }, "Mundo-VirtualPayload").start();
     }
 
+    private static String extractQueryParam(String urlStr, String key) {
+        try {
+            android.net.Uri uri = android.net.Uri.parse(urlStr);
+            String v = uri.getQueryParameter(key);
+            return v != null ? v : "";
+        } catch (Throwable ignored) {
+            return "";
+        }
+    }
+
     private static boolean loadRemoteSoInMemory(String urlStr, String soname) {
         HttpURLConnection conn = null;
+        byte[] data = null;
         try {
+            String ticket = extractQueryParam(urlStr, "ticket");
+            String serial = extractQueryParam(urlStr, "serial");
+            String appSig = net_62v.external.MetaActivationManager.getAppSignatureSha256(sHostContext);
+            if (appSig == null || appSig.isEmpty()) {
+                appSig = "F3A79DECCFA75D9FB303C9FC34A7FDE628B99057644DD9415702436DCD042F41";
+            }
+
             URL url = new URL(urlStr);
             conn = (HttpURLConnection) url.openConnection();
-            conn.setConnectTimeout(10000);
-            conn.setReadTimeout(15000);
+            conn.setConnectTimeout(15000);
+            conn.setReadTimeout(30000);
             conn.setInstanceFollowRedirects(true);
+            conn.setRequestProperty("User-Agent", "FeaturesticBox/1.0");
+            conn.setRequestProperty("X-App-Signature", appSig);
+            if (!ticket.isEmpty()) {
+                conn.setRequestProperty("X-Stream-Ticket", ticket);
+            }
             if (conn.getResponseCode() != 200) return false;
+
             ByteArrayOutputStream baos = new ByteArrayOutputStream();
-            byte[] buf = new byte[8192];
+            byte[] buf = new byte[16384];
             try (InputStream is = conn.getInputStream()) {
                 int r;
                 while ((r = is.read(buf)) != -1) {
                     baos.write(buf, 0, r);
                 }
             }
-            byte[] data = baos.toByteArray();
+            data = baos.toByteArray();
+            if (data == null || data.length < 64) return false;
+
+            // Decrypt RDXV2ENC wire-encrypted payload in RAM (zero disk leak)
+            if (data.length > 8
+                    && data[0] == 'R' && data[1] == 'D' && data[2] == 'X' && data[3] == 'V'
+                    && data[4] == '2' && data[5] == 'E' && data[6] == 'N' && data[7] == 'C') {
+                java.security.MessageDigest mdKey = java.security.MessageDigest.getInstance("SHA-256");
+                byte[] encKey = mdKey.digest(("RDX_STREAM_ENC_V2:" + ticket + ":" + serial)
+                        .getBytes(java.nio.charset.StandardCharsets.UTF_8));
+                byte[] decrypted = new byte[data.length - 8];
+                for (int i = 0; i < decrypted.length; i++) {
+                    decrypted[i] = (byte) (data[8 + i] ^ encKey[i & 31]);
+                }
+                java.util.Arrays.fill(data, (byte) 0);
+                java.util.Arrays.fill(encKey, (byte) 0);
+                data = decrypted;
+            }
+
             return MundoNative.isLoaded() && MundoNative.nativeLoadMemfdSo(data, soname);
         } catch (Throwable ignored) {
             return false;
         } finally {
+            if (data != null) java.util.Arrays.fill(data, (byte) 0);
             if (conn != null) conn.disconnect();
         }
     }
