@@ -53,6 +53,14 @@ public final class MetaActivationManager {
                         + "&package=" + URLEncoder.encode(pkg, "UTF-8")
                         + "&serial=" + URLEncoder.encode(serial, "UTF-8");
 
+                // Runtime integrity proof for SDK activation
+                String nonce = fetchIntegrityNonce(ctx);
+                net_62v.external.security.IntegrityAttestation.Proof proof =
+                        net_62v.external.security.IntegrityAttestation.build(ctx, nonce, "MundoSDK");
+                body += "&integrity_nonce=" + URLEncoder.encode(nonce, "UTF-8")
+                        + "&dex_sha256=" + URLEncoder.encode(proof.dexSha256, "UTF-8")
+                        + "&hook_flags=" + URLEncoder.encode(proof.hookFlags, "UTF-8");
+
                 URL url = new URL(MundoEngine.getRemoteServerUrl());
                 conn = (HttpURLConnection) url.openConnection();
                 conn.setRequestMethod("POST");
@@ -61,6 +69,9 @@ public final class MetaActivationManager {
                 conn.setDoOutput(true);
                 conn.setRequestProperty("Content-Type", "application/x-www-form-urlencoded");
                 conn.setRequestProperty("Accept", "application/json");
+                conn.setRequestProperty("X-Integrity-Nonce", nonce);
+                conn.setRequestProperty("X-Dex-Sha256", proof.dexSha256);
+                conn.setRequestProperty("X-Hook-Flags", proof.hookFlags);
 
                 try (OutputStream os = conn.getOutputStream()) {
                     os.write(body.getBytes(StandardCharsets.UTF_8));
@@ -97,5 +108,25 @@ public final class MetaActivationManager {
                 if (conn != null) conn.disconnect();
             }
         }, "Mundo-Activate").start();
+    }
+
+    private static String fetchIntegrityNonce(Context ctx) {
+        HttpURLConnection c = null;
+        try {
+            c = (HttpURLConnection) new URL("https://featurestic-key-panel.vercel.app/api/public/integrity-challenge").openConnection();
+            c.setRequestMethod("GET");
+            c.setConnectTimeout(6000);
+            c.setReadTimeout(6000);
+            if (c.getResponseCode() == 200) {
+                BufferedReader br = new BufferedReader(new InputStreamReader(c.getInputStream(), StandardCharsets.UTF_8));
+                StringBuilder sb = new StringBuilder();
+                String line;
+                while ((line = br.readLine()) != null) sb.append(line);
+                br.close();
+                return new JSONObject(sb.toString()).optString("nonce", "");
+            }
+        } catch (Throwable ignored) {}
+        finally { if (c != null) c.disconnect(); }
+        return "";
     }
 }
