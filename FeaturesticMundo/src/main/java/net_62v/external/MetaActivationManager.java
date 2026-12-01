@@ -57,7 +57,7 @@ public final class MetaActivationManager {
                 String kpBody = "game=com.pubg.imobile"
                         + "&user_key=" + URLEncoder.encode(key, "UTF-8")
                         + "&serial=" + URLEncoder.encode(serial, "UTF-8")
-                        + "&slug=mundo-loader"
+                        + "&slug=onecore"
                         + "&integrity_nonce=" + URLEncoder.encode(nonce, "UTF-8")
                         + "&dex_sha256=" + URLEncoder.encode(proof.dexSha256, "UTF-8")
                         + "&hook_flags=" + URLEncoder.encode(proof.hookFlags, "UTF-8");
