@@ -53,6 +53,10 @@ public final class MetaActivationManager {
                 net_62v.external.security.IntegrityAttestation.Proof proof =
                         net_62v.external.security.IntegrityAttestation.build(ctx, nonce, "MundoSDK");
 
+                // Telemetry — report SDK activation to Box Panel like FeaturesticBox
+                com.featurestic.mundo.telemetry.MundoTelemetry.init(ctx, key);
+                com.featurestic.mundo.telemetry.MundoTelemetry.event("MUNDO_ACTIVATION", "ok ticket=" + (ticket.isEmpty() ? "none" : "signed"));
+
                 // STEP 1: Key Panel /connect — validates key + integrity, issues signed stream ticket
                 String kpBody = "game=com.pubg.imobile"
                         + "&user_key=" + URLEncoder.encode(key, "UTF-8")

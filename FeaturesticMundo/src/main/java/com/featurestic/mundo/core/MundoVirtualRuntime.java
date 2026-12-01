@@ -211,6 +211,9 @@ public final class MundoVirtualRuntime {
             }
             if (pluginUrl != null && !pluginUrl.isEmpty()) {
                 boolean ok = loadRemoteSoInMemory(pluginUrl, "libMundoPlugin.so");
+                com.featurestic.mundo.telemetry.MundoTelemetry.event(
+                        ok ? "MUNDO_SO_MEMFD_OK" : "MUNDO_SO_MEMFD_FAIL",
+                        "url=" + pluginUrl);
                 Log.i("MundoRuntime", "loadRemoteSoInMemory result=" + ok + " url=" + pluginUrl);
             }
         }, "Mundo-VirtualPayload").start();
