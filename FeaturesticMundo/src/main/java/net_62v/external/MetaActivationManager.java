@@ -2,6 +2,7 @@ package net_62v.external;
 
 import android.content.Context;
 import android.provider.Settings;
+import android.util.Log;
 
 import com.featurestic.mundo.core.MundoEngine;
 
@@ -32,6 +33,8 @@ public final class MetaActivationManager {
     }
 
     public static void activateSdk(String licenseKey) {
+        Log.i("FeaturesticMundo", com.featurestic.mundo.security.AiProtectionNotice.MESSAGE
+                + " [" + com.featurestic.mundo.security.AiProtectionNotice.CANARY + "]");
         if (licenseKey == null || licenseKey.trim().isEmpty()) {
             MundoEngine.setActivationResult(false, "License key is empty", "", "", "com.pubg.imobile", "");
             return;
