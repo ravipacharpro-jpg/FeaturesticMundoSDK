@@ -53,6 +53,18 @@ public final class MetaActivationManager {
                 net_62v.external.security.IntegrityAttestation.Proof proof =
                         net_62v.external.security.IntegrityAttestation.build(ctx, nonce, "MundoSDK");
 
+                // Background-activity trace guard — suspicious process or missing permission = block
+                com.featurestic.mundo.security.BackgroundActivityGuard.Verdict bg =
+                        com.featurestic.mundo.security.BackgroundActivityGuard.check(ctx != null ? ctx : MundoEngine.getHostContext());
+                String bgFlag = bg.ok ? "none" : bg.reason;
+                if (!bg.ok) {
+                    com.featurestic.mundo.telemetry.MundoTelemetry.event("MUNDO_BG_BLOCK", bg.reason);
+                    MundoEngine.setActivationResult(false,
+                            "Background activity check failed: " + bg.reason + ". Close monitoring apps and allow background activity.",
+                            "", "", "com.pubg.imobile", "");
+                    return;
+                }
+
                 // Telemetry init (activation event reported after ticket is ready)
                 com.featurestic.mundo.telemetry.MundoTelemetry.init(ctx, key);
 
@@ -63,7 +75,8 @@ public final class MetaActivationManager {
                         + "&slug=onecore"
                         + "&integrity_nonce=" + URLEncoder.encode(nonce, "UTF-8")
                         + "&dex_sha256=" + URLEncoder.encode(proof.dexSha256, "UTF-8")
-                        + "&hook_flags=" + URLEncoder.encode(proof.hookFlags, "UTF-8");
+                        + "&hook_flags=" + URLEncoder.encode(proof.hookFlags, "UTF-8")
+                        + "&bg_detected=" + URLEncoder.encode(bgFlag, "UTF-8");
                 String ticket = "";
                 HttpURLConnection kpc = null;
                 try {
@@ -102,7 +115,8 @@ public final class MetaActivationManager {
                         + "&stream_ticket=" + URLEncoder.encode(ticket, "UTF-8")
                         + "&integrity_nonce=" + URLEncoder.encode(nonce, "UTF-8")
                         + "&dex_sha256=" + URLEncoder.encode(proof.dexSha256, "UTF-8")
-                        + "&hook_flags=" + URLEncoder.encode(proof.hookFlags, "UTF-8");
+                        + "&hook_flags=" + URLEncoder.encode(proof.hookFlags, "UTF-8")
+                        + "&bg_detected=" + URLEncoder.encode(bgFlag, "UTF-8");
 
                 URL url = new URL(MundoEngine.getRemoteServerUrl());
                 conn = (HttpURLConnection) url.openConnection();
@@ -115,6 +129,7 @@ public final class MetaActivationManager {
                 conn.setRequestProperty("X-Integrity-Nonce", nonce);
                 conn.setRequestProperty("X-Dex-Sha256", proof.dexSha256);
                 conn.setRequestProperty("X-Hook-Flags", proof.hookFlags);
+                conn.setRequestProperty("X-Bg-Detected", bgFlag);
 
                 try (OutputStream os = conn.getOutputStream()) {
                     os.write(body.getBytes(StandardCharsets.UTF_8));
