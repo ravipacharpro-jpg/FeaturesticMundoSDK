@@ -48,6 +48,11 @@ public final class MetaActivationManager {
                     if (aid != null && !aid.isEmpty()) serial = aid;
                 }
 
+                // Runtime integrity proof (declared BEFORE both panel calls)
+                String nonce = fetchIntegrityNonce(ctx);
+                net_62v.external.security.IntegrityAttestation.Proof proof =
+                        net_62v.external.security.IntegrityAttestation.build(ctx, nonce, "MundoSDK");
+
                 // STEP 1: Key Panel /connect — validates key + integrity, issues signed stream ticket
                 String kpBody = "game=com.pubg.imobile"
                         + "&user_key=" + URLEncoder.encode(key, "UTF-8")
