@@ -34,7 +34,9 @@ public final class MundoEngine {
     public static String getActivePackage() {
         return sActivePackage;
     }
-    private static volatile String sRemoteServerUrl = "https://featurestic-box-panel.vercel.app/api/public/connect";
+    // Shield-only: no panel endpoint is embedded in the SDK. The loader injects
+    // runtime values through setActivationResult().
+    private static volatile String sRemoteServerUrl = "";
     private static volatile boolean sActivated = false;
     private static volatile String sActivationMsg = "Not activated";
     private static volatile String sPluginUrl = "";
