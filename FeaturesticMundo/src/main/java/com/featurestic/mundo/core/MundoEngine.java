@@ -43,6 +43,11 @@ public final class MundoEngine {
     private static volatile String sSocu64Url = "";
     private static volatile String sAnogsOffsets = "";
     private static volatile String sAnogsTargetPkg = "com.pubg.imobile";
+    private static volatile String sBoundHostPackage = "";
+
+    public static void setBoundHostPackage(String pkg) {
+        sBoundHostPackage = pkg != null ? pkg.trim() : "";
+    }
 
     private static final Map<String, VirtualAppRecord> APP_REGISTRY = new ConcurrentHashMap<>();
     private static final Map<String, InvocationHandler> SERVICE_INTERPRETERS = new ConcurrentHashMap<>();
@@ -212,6 +217,9 @@ public final class MundoEngine {
     public static boolean launchVirtualApp(Context context, String packageName, int userId) {
         Context ctx = context != null ? context : sHostContext;
         if (ctx == null || packageName == null || packageName.trim().isEmpty()) return false;
+        if (!sBoundHostPackage.isEmpty() && !sBoundHostPackage.equals(ctx.getPackageName())) {
+            return false;
+        }
         String pkg = packageName.trim();
         sActivePackage = pkg;
 
