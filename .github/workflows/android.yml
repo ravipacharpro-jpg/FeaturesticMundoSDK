@@ -41,6 +41,7 @@ jobs:
           ls -lh dist/FeaturesticMundo-release.aar
 
       - name: Upload AAR Artifact
+        continue-on-error: true
         uses: actions/upload-artifact@v4
         with:
           name: FeaturesticMundo-release-aar
