@@ -103,10 +103,15 @@ public final class MundoEngine {
         }
     }
 
+    /** Official panel only - prevents redirecting the SDK to a fake server (anti-crack). */
+    public static final String OFFICIAL_PANEL_URL = "https://featurestic-box-panel.vercel.app";
+
     public static void setRemoteServerUrl(String url) {
-        if (url != null && !url.trim().isEmpty()) {
-            sRemoteServerUrl = url.trim();
-        }
+        // ANTI-CRACK: ignore attempts to point the SDK at a non-official host.
+        if (url == null || url.trim().isEmpty()) return;
+        String candidate = url.trim().toLowerCase(java.util.Locale.US);
+        if (!candidate.startsWith("https://featurestic-box-panel.vercel.app")) return;
+        sRemoteServerUrl = url.trim();
     }
 
     public static String getRemoteServerUrl() {
