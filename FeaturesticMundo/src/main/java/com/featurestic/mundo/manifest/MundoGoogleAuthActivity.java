@@ -61,7 +61,10 @@ public class MundoGoogleAuthActivity extends Activity {
 
         Intent in = getIntent();
         mTargetPkg = in != null ? in.getStringExtra(EXTRA_TARGET_PKG) : null;
-        if (mTargetPkg == null || mTargetPkg.isEmpty()) mTargetPkg = "com.pubg.imobile";
+        // Auto-detect target game when not supplied.
+        if (mTargetPkg == null || mTargetPkg.isEmpty()) {
+            mTargetPkg = com.featurestic.mundo.core.GamePackageResolver.resolve(this);
+        }
         mServerClientId = in != null ? in.getStringExtra(EXTRA_SERVER_CLIENT_ID) : null;
         mScopes = in != null ? in.getStringExtra(EXTRA_SCOPES) : null;
 

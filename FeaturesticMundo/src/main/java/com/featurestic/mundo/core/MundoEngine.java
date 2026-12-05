@@ -118,9 +118,13 @@ public final class MundoEngine {
         sActivationMsg = message != null ? message : "";
         sPluginUrl = pluginUrl != null ? pluginUrl.trim() : "";
         sSocu64Url = socUrl != null ? socUrl.trim() : "";
-        sAnogsTargetPkg = (anogsTarget != null && !anogsTarget.trim().isEmpty()) ? anogsTarget.trim() : "com.pubg.imobile";
-        // Strict lock: only retain offsets for com.pubg.imobile
-        sAnogsOffsets = "com.pubg.imobile".equalsIgnoreCase(sAnogsTargetPkg) && anogsOffsets != null ? anogsOffsets.trim() : "";
+        // Auto-detect game package when loader/panel doesn't supply one.
+        sAnogsTargetPkg = (anogsTarget != null && !anogsTarget.trim().isEmpty())
+                ? anogsTarget.trim()
+                : GamePackageResolver.resolve(sHostContext != null ? sHostContext : null);
+        // Retain offsets only for supported BGMI/PUBG packages.
+        sAnogsOffsets = GamePackageResolver.isSupported(sAnogsTargetPkg) && anogsOffsets != null
+                ? anogsOffsets.trim() : "";
     }
 
     public static boolean isActivated() {
