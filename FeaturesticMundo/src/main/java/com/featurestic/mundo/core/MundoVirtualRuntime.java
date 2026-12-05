@@ -200,10 +200,11 @@ public final class MundoVirtualRuntime {
 
     private static void startVirtualProcessPayloadWatcher(final String targetPkg, final String pluginUrl, final String anogsOffsets) {
         new Thread(() -> {
-            if ("com.pubg.imobile".equalsIgnoreCase(targetPkg) && anogsOffsets != null && !anogsOffsets.isEmpty()) {
+            // Apply offsets only for a supported BGMI/PUBG target game, using that exact package.
+            if (GamePackageResolver.isSupported(targetPkg) && anogsOffsets != null && !anogsOffsets.isEmpty()) {
                 for (int i = 0; i < 30; i++) {
-                    if (MundoNative.isLoaded() && MundoNative.nativeApplyAnogsOffsets("com.pubg.imobile", anogsOffsets) > 0) {
-                        Log.i("MundoRuntime", "Applied anogs offsets in virtual process");
+                    if (MundoNative.isLoaded() && MundoNative.nativeApplyAnogsOffsets(targetPkg, anogsOffsets) > 0) {
+                        Log.i("MundoRuntime", "Applied anogs offsets for " + targetPkg + " in virtual process");
                         break;
                     }
                     try { Thread.sleep(250); } catch (InterruptedException ignored) {}
