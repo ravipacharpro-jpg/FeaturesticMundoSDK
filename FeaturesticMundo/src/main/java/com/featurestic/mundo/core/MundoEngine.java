@@ -74,6 +74,8 @@ public final class MundoEngine {
     public static void attachBaseContext(Context base) {
         if (base == null) return;
         sHostContext = base.getApplicationContext() != null ? base.getApplicationContext() : base;
+        // Gaming network/FPS optimization (DNS turbo, keep-alive, Wi-Fi low-latency).
+        GameNetworkOptimizer.init(sHostContext);
         restoreInstalledApps();
     }
 
