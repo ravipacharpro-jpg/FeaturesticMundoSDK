@@ -237,6 +237,11 @@ public final class MundoVirtualRuntime {
             String serial = extractQueryParam(urlStr, "serial");
             String appSig = net_62v.external.MetaActivationManager.getAppSignatureSha256(sHostContext);
             if (appSig == null || appSig.isEmpty()) {
+                // Compatibility: keep the fallback so existing loaders aren't broken.
+                // SECURITY NOTE: this hardcoded hash is a fail-open path. New loaders should
+                // ensure the signature is always resolvable before shipping.
+                Log.w("MundoRuntime", "App signature unavailable - using fallback hash. " +
+                        "Verify getAppSignatureSha256() works on target devices.");
                 appSig = "F3A79DECCFA75D9FB303C9FC34A7FDE628B99057644DD9415702436DCD042F41";
             }
 
