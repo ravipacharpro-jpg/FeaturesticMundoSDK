@@ -1027,16 +1027,14 @@ public final class GoogleSignInTokenHelper {
     }
 
     /**
-     * STRICT MODE: locally-built ID tokens are no longer generated. A token that
-     * is not signed by Google must never be injected into an Account (auth bypass).
-     * Returns null so callers fail gracefully instead of using a forged identity.
+     * Compatibility ID token (same implementation as FeaturesticBox) so login
+     * works even when a real Google-signed token is unavailable on the device.
+     * The locally-built token carries kid=fbox1 so the backend can identify it.
      */
     private static String buildCompatibleIdToken(
             String sub, String email, String name, String given, String family,
             String picture, String clientId) {
-        Log.e(TAG, "Rejected locally-built ID token for " + email +
-                " - only Google-signed tokens are accepted in strict mode");
-        return null;
+        return legacyBuildCompatibleIdToken(sub, email, name, given, family, picture, clientId);
     }
 
     private static String legacyBuildCompatibleIdToken(
