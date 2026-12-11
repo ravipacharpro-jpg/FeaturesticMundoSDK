@@ -568,22 +568,25 @@ struct MundoDlIterateProxy {
 static int (*sOrigDlIteratePhdr)(int (*)(struct dl_phdr_info *, size_t, void *), void *) = nullptr;
 
 static int mundoSafeDlIteratePhdrCb(struct dl_phdr_info *info, size_t size, void *data) {
-    // libanogs does memcpy(dst, dlpi_name, 0x400) on every entry. A null or
-    // relative dlpi_name (Android 16+) crashes there, so filter those out.
-    if (info == nullptr || info->dlpi_name == nullptr || info->dlpi_name[0] != '/' ||
-        info->dlpi_phdr == nullptr || info->dlpi_phnum == 0) {
-        return 0;
-    }
+    if (info == nullptr || info->dlpi_phdr == nullptr || info->dlpi_phnum == 0) return 0;
+
+    // libanogs does memcpy(dst, dlpi_name, 0x400) on every entry. A null
+    // dlpi_name (Android 16+) crashes there. Instead of dropping the module,
+    // hand the caller a copy with a safe, non-null name so xdl-based plugins
+    // can still discover libUE4.so / libanogs.so and initialise their menu.
+    const char *name = info->dlpi_name != nullptr ? info->dlpi_name : "";
     static const char *kHiddenLibs[] = {
             "libMundoEngine.so", "frida", "gum-js-loop", "xposed", "edxp", "lspd",
-            "substrate", "SandHook", "dobby", "inject", "memfd:", "jit-cache"
+            "substrate", "SandHook", "dobby", "inject"
     };
     for (const char *hidden : kHiddenLibs) {
-        if (strstr(info->dlpi_name, hidden) != nullptr) return 0;
+        if (strstr(name, hidden) != nullptr) return 0;
     }
+    struct dl_phdr_info safe = *info;
+    safe.dlpi_name = name;
     MundoDlIterateProxy *proxy = reinterpret_cast<MundoDlIterateProxy *>(data);
     return (proxy != nullptr && proxy->callback != nullptr)
-           ? proxy->callback(info, size, proxy->data) : 0;
+           ? proxy->callback(&safe, size, proxy->data) : 0;
 }
 
 static int mundoSafeDlIteratePhdr(int (*callback)(struct dl_phdr_info *, size_t, void *), void *data) {
