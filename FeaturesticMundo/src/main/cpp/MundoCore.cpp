@@ -325,8 +325,44 @@ static int hook_statvfs64(const char *path, struct statvfs64 *buf) {
     return rc;
 }
 
+struct MundoModulePathCtx {
+    const char *wanted;
+    std::string *out;
+};
+
+static int collectModulePath(struct dl_phdr_info *info, size_t, void *data) {
+    MundoModulePathCtx *ctx = reinterpret_cast<MundoModulePathCtx *>(data);
+    if (info == nullptr || info->dlpi_name == nullptr || ctx == nullptr || !ctx->out->empty()) return 0;
+    std::string path(info->dlpi_name);
+    size_t slash = path.find_last_of('/');
+    std::string base = (slash == std::string::npos) ? path : path.substr(slash + 1);
+    if (base == ctx->wanted) {
+        *ctx->out = path;
+        return 1;
+    }
+    return 0;
+}
+
+/** Find the full mapped path of an already-loaded library by basename. */
+static std::string findLoadedModulePath(const char *basename) {
+    if (basename == nullptr || basename[0] == '\0' || strchr(basename, '/') != nullptr) return "";
+    std::string out;
+    MundoModulePathCtx ctx{basename, &out};
+    dl_iterate_phdr(collectModulePath, &ctx);
+    return out;
+}
+
 static void *hook_dlopen(const char *filename, int flags) {
     void *h = orig_dlopen ? orig_dlopen(filename, flags) : dlopen(filename, flags);
+    if (!h && filename != nullptr) {
+        // Plugins often ask for "libUE4.so" / "libanogs.so" by basename from a
+        // different linker namespace. Retry with the real mapped path.
+        std::string full = findLoadedModulePath(filename);
+        if (!full.empty()) {
+            LOGI("MundoDl: resolved %s -> %s", filename, full.c_str());
+            h = orig_dlopen ? orig_dlopen(full.c_str(), flags) : dlopen(full.c_str(), flags);
+        }
+    }
     if (h) {
         dl_iterate_phdr(phdrPltCallback, nullptr);
         dl_iterate_phdr(mundoAnogsCrashFixCallback, nullptr);
@@ -336,6 +372,13 @@ static void *hook_dlopen(const char *filename, int flags) {
 
 static void *hook_android_dlopen_ext(const char *filename, int flags, const void *extinfo) {
     void *h = orig_android_dlopen_ext ? orig_android_dlopen_ext(filename, flags, extinfo) : nullptr;
+    if (!h && filename != nullptr) {
+        std::string full = findLoadedModulePath(filename);
+        if (!full.empty()) {
+            LOGI("MundoDl: resolved %s -> %s", filename, full.c_str());
+            h = dlopen(full.c_str(), flags);
+        }
+    }
     if (h) {
         dl_iterate_phdr(phdrPltCallback, nullptr);
         dl_iterate_phdr(mundoAnogsCrashFixCallback, nullptr);
@@ -541,6 +584,9 @@ static int phdrPltCallback(struct dl_phdr_info *info, size_t, void *) {
         {"pthread_kill", reinterpret_cast<void *>(mundoSafePthreadKill), reinterpret_cast<void **>(&sOrigPthreadKill)},
         {"abort", reinterpret_cast<void *>(mundoSafeAbort), nullptr},
         {"syscall", reinterpret_cast<void *>(mundoSafeSyscall), reinterpret_cast<void **>(&sOrigSyscall)}
+        // NOTE: do NOT hook dl_iterate_phdr globally here. xdl-based plugins
+        // need the real one to discover libUE4.so / libanogs.so. The safe
+        // wrapper is applied only to libanogs.so's own GOT in the crash fixer.
     };
     size_t hookCount = sizeof(hooks) / sizeof(hooks[0]);
     long pageSize = sysconf(_SC_PAGESIZE);
