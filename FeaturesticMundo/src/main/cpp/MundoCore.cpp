@@ -979,6 +979,21 @@ Java_com_featurestic_mundo_core_MundoNative_nativeApplyAutoAnogsFix(JNIEnv *, jc
     return triggerAnogsAutoFix();
 }
 
+extern "C" JNIEXPORT jint JNICALL
+Java_com_featurestic_mundo_core_MundoNative_nativeMappedGameLibCount(JNIEnv *, jclass) {
+    struct CountCtx { int count; } ctx{0};
+    dl_iterate_phdr([](struct dl_phdr_info *info, size_t, void *data) -> int {
+        auto *c = reinterpret_cast<CountCtx *>(data);
+        if (info != nullptr && info->dlpi_name != nullptr &&
+            strncmp(info->dlpi_name, "/data/app/", 10) == 0 &&
+            strstr(info->dlpi_name, ".so") != nullptr) {
+            ++c->count;
+        }
+        return 0;
+    }, &ctx);
+    return static_cast<jint>(ctx.count);
+}
+
 extern "C" JNIEXPORT void JNICALL
 Java_com_featurestic_mundo_core_MundoNative_nativeSetStreamproof(
         JNIEnv *, jclass, jboolean enabled) {

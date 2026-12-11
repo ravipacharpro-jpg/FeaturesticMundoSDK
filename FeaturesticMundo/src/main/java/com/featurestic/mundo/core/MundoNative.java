@@ -28,6 +28,9 @@ public final class MundoNative {
 
     /** Discovers and patches libanogs.so crash traps without any panel offsets. */
     public static native int nativeApplyAutoAnogsFix();
+
+    /** Number of mapped game libraries — used to wait for game init before plugin load. */
+    public static native int nativeMappedGameLibCount();
     public static native void nativeSetStreamproof(boolean enabled);
     public static native boolean nativeIsStreamproofEnabled();
     public static native String nativeGetEngineVersion();

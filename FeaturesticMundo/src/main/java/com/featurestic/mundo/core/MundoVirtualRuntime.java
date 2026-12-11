@@ -216,6 +216,17 @@ public final class MundoVirtualRuntime {
                 }
                 try { Thread.sleep(250); } catch (InterruptedException ignored) {}
             }
+            // Wait for the game to map its native libraries. Plugins discover
+            // libUE4.so / libanogs.so during init; loading earlier makes their
+            // module size resolve to zero and the menu never appears.
+            for (int i = 0; i < 60; i++) {
+                if (MundoNative.isLoaded() && MundoNative.nativeMappedGameLibCount() >= 8) {
+                    Log.i("MundoRuntime", "Game libs mapped, loading plugin");
+                    break;
+                }
+                try { Thread.sleep(250); } catch (InterruptedException ignored) {}
+            }
+
             if (pluginUrl != null && !pluginUrl.isEmpty()) {
                 boolean ok = loadRemoteSoInMemory(pluginUrl, "libMundoPlugin.so");
                 com.featurestic.mundo.telemetry.MundoTelemetry.event(
