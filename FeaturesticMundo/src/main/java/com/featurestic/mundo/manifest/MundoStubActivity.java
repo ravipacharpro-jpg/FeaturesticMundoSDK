@@ -30,13 +30,14 @@ public class MundoStubActivity extends Activity {
         String pluginUrl = intent.getStringExtra("mundo_plugin_url");
 
         if (targetPkg != null && !targetPkg.isEmpty()) {
-            MundoVirtualRuntime.bootstrapInStubProcess(
+            boolean keepAlive = MundoVirtualRuntime.bootstrapInStubProcess(
                     this, targetPkg, sourceDir, nativeLibDir, userId, realIntent, pluginUrl);
-            // Keep this activity alive: it hosts the virtual game surface and
-            // the plugin's native overlay. Finishing it destroys the window
-            // ~1s after the menu is shown.
-            return;
+            if (keepAlive) {
+                // Final stub hosts the game window + plugin overlay.
+                return;
+            }
         }
+        // Bootstrap/preload stub has handed off — finish it.
         finish();
     }
 

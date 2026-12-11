@@ -137,11 +137,40 @@ public final class MundoVirtualRuntime {
             }
         }
 
-        // The current stub activity IS the game window. Do not launch a second
-        // stub here: that activity had no target package and finished instantly,
-        // tearing down the game surface (and the plugin's ImGui overlay) ~1s
-        // after it was shown.
-        return true;
+        // First stub bootstraps the process, then hands off to a FINAL stub
+        // that actually hosts the game window. The final stub carries every
+        // extra and must stay alive, otherwise the game surface (and the
+        // plugin's ImGui overlay) is destroyed right after being shown.
+        boolean isFinal = stubContext instanceof android.app.Activity
+                && ((android.app.Activity) stubContext).getIntent() != null
+                && ((android.app.Activity) stubContext).getIntent().getBooleanExtra("mundo_final_stub", false);
+        if (!isFinal) {
+            launchFinalStub(stubContext, targetPkg, sourceDir, nativeLibDir, userId, realIntent, pluginUrl);
+        }
+        return isFinal;
+    }
+
+    private static void launchFinalStub(Context ctx, String targetPkg, String sourceDir,
+                                        String nativeLibDir, int userId, Intent realIntent, String pluginUrl) {
+        try {
+            Intent launch = realIntent;
+            if (launch == null) launch = ctx.getPackageManager().getLaunchIntentForPackage(targetPkg);
+            if (launch == null) return;
+            Intent wrapped = new Intent();
+            wrapped.setClassName(ctx.getPackageName(),
+                    "com.featurestic.mundo.manifest.MundoStubActivity$P" + (Math.abs(targetPkg.hashCode()) % 8));
+            wrapped.putExtra(MundoBinderProxy.EXTRA_TARGET_PKG, targetPkg);
+            wrapped.putExtra("mundo_source_dir", sourceDir);
+            wrapped.putExtra("mundo_native_lib_dir", nativeLibDir);
+            wrapped.putExtra("mundo_user_id", userId);
+            wrapped.putExtra("mundo_plugin_url", pluginUrl);
+            wrapped.putExtra(MundoBinderProxy.EXTRA_REAL_INTENT, launch);
+            wrapped.putExtra("mundo_final_stub", true);
+            wrapped.addFlags(Intent.FLAG_ACTIVITY_NO_ANIMATION);
+            ctx.startActivity(wrapped);
+        } catch (Throwable t) {
+            Log.e("MundoRuntime", "launchFinalStub failed", t);
+        }
     }
 
     private static volatile boolean sHCallbackInstalled = false;
