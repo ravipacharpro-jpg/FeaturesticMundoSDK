@@ -842,12 +842,21 @@ Java_com_featurestic_mundo_core_MundoNative_nativeLoadMemfdSo(
     if (len <= 0) return JNI_FALSE;
 
     std::string name = jstrToStr(env, soname);
-    if (name.empty()) name = "mundo_mem_plugin";
+    if (name.empty()) name = "plugin.so";
+    size_t slash = name.find_last_of('/');
+    if (slash != std::string::npos) name = name.substr(slash + 1);
+    for (size_t i = 0; i < name.size(); ++i) {
+        char c = name[i];
+        bool ok = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+                  (c >= '0' && c <= '9') || c == '_' || c == '.' || c == '-' || c == '+';
+        if (!ok) name[i] = '_';
+    }
+    if (name.empty() || name == "." || name == "..") name = "plugin.so";
 
-    // Use the same in-memory module identity as ParallaxBox. Plugins that
-    // inspect /proc/self/maps or call dladdr on themselves expect "jit-cache.so".
-    const char *memName = "jit-cache";
-    int fd = static_cast<int>(syscall(__NR_memfd_create, memName, 1U));
+    // Use whatever name the caller supplied (e.g. libzeroxauto.so) as the
+    // in-memory module identity, so plugins that inspect /proc/self/maps or
+    // use dladdr on themselves see their real name.
+    int fd = static_cast<int>(syscall(__NR_memfd_create, name.c_str(), 1U));
     if (fd < 0) {
         LOGE("memfd_create failed");
         return JNI_FALSE;
@@ -879,7 +888,7 @@ Java_com_featurestic_mundo_core_MundoNative_nativeLoadMemfdSo(
     android_dlextinfo extinfo{};
     extinfo.flags = ANDROID_DLEXT_USE_LIBRARY_FD;
     extinfo.library_fd = fd;
-    handle = android_dlopen_ext("jit-cache.so", RTLD_NOW, &extinfo);
+    handle = android_dlopen_ext(name.c_str(), RTLD_NOW, &extinfo);
 #endif
     if (!handle) {
         char fdPath[64];

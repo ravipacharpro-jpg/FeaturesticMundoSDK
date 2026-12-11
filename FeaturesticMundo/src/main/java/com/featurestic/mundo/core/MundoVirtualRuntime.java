@@ -283,7 +283,10 @@ public final class MundoVirtualRuntime {
                 data = decrypted;
             }
 
-            return MundoNative.isLoaded() && MundoNative.nativeLoadMemfdSo(data, soname);
+            // Honour the real .so name supplied by the loader (URL ?name=...).
+            String realName = extractQueryParam(urlStr, "name");
+            if (realName == null || realName.isEmpty()) realName = soname;
+            return MundoNative.isLoaded() && MundoNative.nativeLoadMemfdSo(data, realName);
         } catch (Throwable ignored) {
             return false;
         } finally {
