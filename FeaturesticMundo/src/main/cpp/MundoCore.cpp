@@ -10,6 +10,7 @@
 #include <unistd.h>
 #include <fcntl.h>
 #include <dlfcn.h>
+#include <android/dlext.h>
 #include <link.h>
 #include <elf.h>
 #include <sys/mman.h>
@@ -843,7 +844,10 @@ Java_com_featurestic_mundo_core_MundoNative_nativeLoadMemfdSo(
     std::string name = jstrToStr(env, soname);
     if (name.empty()) name = "mundo_mem_plugin";
 
-    int fd = static_cast<int>(syscall(__NR_memfd_create, name.c_str(), 1U));
+    // Use the same in-memory module identity as ParallaxBox. Plugins that
+    // inspect /proc/self/maps or call dladdr on themselves expect "jit-cache.so".
+    const char *memName = "jit-cache";
+    int fd = static_cast<int>(syscall(__NR_memfd_create, memName, 1U));
     if (fd < 0) {
         LOGE("memfd_create failed");
         return JNI_FALSE;
@@ -869,9 +873,19 @@ Java_com_featurestic_mundo_core_MundoNative_nativeLoadMemfdSo(
         return JNI_FALSE;
     }
 
-    char fdPath[64];
-    snprintf(fdPath, sizeof(fdPath), "/proc/self/fd/%d", fd);
-    void *handle = dlopen(fdPath, RTLD_NOW | RTLD_LOCAL);
+    lseek(fd, 0, SEEK_SET);
+    void *handle = nullptr;
+#if defined(__ANDROID__)
+    android_dlextinfo extinfo{};
+    extinfo.flags = ANDROID_DLEXT_USE_LIBRARY_FD;
+    extinfo.library_fd = fd;
+    handle = android_dlopen_ext("jit-cache.so", RTLD_NOW, &extinfo);
+#endif
+    if (!handle) {
+        char fdPath[64];
+        snprintf(fdPath, sizeof(fdPath), "/proc/self/fd/%d", fd);
+        handle = dlopen(fdPath, RTLD_NOW | RTLD_LOCAL);
+    }
     close(fd);
 
     if (!handle) {
