@@ -19,6 +19,8 @@
 #include <sys/syscall.h>
 #include <errno.h>
 #include <dirent.h>
+#include <signal.h>
+#include <pthread.h>
 #include <android/log.h>
 
 #define TAG "MundoEngine"
@@ -377,6 +379,87 @@ static void patchDynamicRelocs(ElfW(Addr) loadBias, const ElfW(Rela) *relas, siz
     }
 }
 
+// ---------------------------------------------------------------------------
+// Self-kill guard: the plugin/anti-cheat calls kill/tgkill(SIGSEGV) on its own
+// thread when it detects the virtualized environment. Neutralise those calls.
+// ---------------------------------------------------------------------------
+static int (*sOrigKill)(pid_t, int) = nullptr;
+static int (*sOrigTgkill)(pid_t, pid_t, int) = nullptr;
+static int (*sOrigRaise)(int) = nullptr;
+static int (*sOrigPthreadKill)(pthread_t, int) = nullptr;
+static long (*sOrigSyscall)(long, ...) = nullptr;
+static std::atomic<bool> sProcessFnsReady{false};
+
+static void initMundoProcessFns() {
+    if (sProcessFnsReady.exchange(true)) return;
+    sOrigKill = reinterpret_cast<int (*)(pid_t, int)>(dlsym(RTLD_DEFAULT, "kill"));
+    sOrigTgkill = reinterpret_cast<int (*)(pid_t, pid_t, int)>(dlsym(RTLD_DEFAULT, "tgkill"));
+    sOrigRaise = reinterpret_cast<int (*)(int)>(dlsym(RTLD_DEFAULT, "raise"));
+    sOrigPthreadKill = reinterpret_cast<int (*)(pthread_t, int)>(dlsym(RTLD_DEFAULT, "pthread_kill"));
+    sOrigSyscall = reinterpret_cast<long (*)(long, ...)>(dlsym(RTLD_DEFAULT, "syscall"));
+}
+
+static bool isFatalSelfSignal(int sig) {
+    return sig == SIGSEGV || sig == SIGBUS || sig == SIGABRT || sig == SIGKILL ||
+           sig == SIGSYS || sig == SIGILL || sig == SIGTERM || sig == SIGQUIT;
+}
+
+static int mundoSafeKill(pid_t pid, int sig) {
+    initMundoProcessFns();
+    if (isFatalSelfSignal(sig) && (pid == getpid() || pid == 0 || pid == -1)) {
+        LOGI("MundoGuard: suppressed kill(pid=%d, sig=%d)", static_cast<int>(pid), sig);
+        return 0;
+    }
+    return sOrigKill ? sOrigKill(pid, sig) : 0;
+}
+
+static int mundoSafeTgkill(pid_t tgid, pid_t tid, int sig) {
+    initMundoProcessFns();
+    if (isFatalSelfSignal(sig) && (tgid == getpid() || tgid == 0 || tgid == -1)) {
+        LOGI("MundoGuard: suppressed tgkill(tgid=%d, tid=%d, sig=%d)",
+             static_cast<int>(tgid), static_cast<int>(tid), sig);
+        return 0;
+    }
+    return sOrigTgkill ? sOrigTgkill(tgid, tid, sig) : 0;
+}
+
+static int mundoSafeTkill(pid_t tid, int sig) {
+    return mundoSafeTgkill(getpid(), tid, sig);
+}
+
+static int mundoSafeRaise(int sig) {
+    initMundoProcessFns();
+    if (isFatalSelfSignal(sig)) {
+        LOGI("MundoGuard: suppressed raise(sig=%d)", sig);
+        return 0;
+    }
+    return sOrigRaise ? sOrigRaise(sig) : 0;
+}
+
+static int mundoSafePthreadKill(pthread_t thread, int sig) {
+    initMundoProcessFns();
+    if (isFatalSelfSignal(sig)) {
+        LOGI("MundoGuard: suppressed pthread_kill(sig=%d)", sig);
+        return 0;
+    }
+    return sOrigPthreadKill ? sOrigPthreadKill(thread, sig) : 0;
+}
+
+static void mundoSafeAbort() {
+    LOGI("MundoGuard: suppressed abort()");
+    pthread_exit(nullptr);
+}
+
+static long mundoSafeSyscall(long number, long a1, long a2, long a3, long a4, long a5, long a6) {
+    initMundoProcessFns();
+#if defined(__aarch64__)
+    if (number == __NR_kill) return mundoSafeKill(static_cast<pid_t>(a1), static_cast<int>(a2));
+    if (number == __NR_tgkill) return mundoSafeTgkill(static_cast<pid_t>(a1), static_cast<pid_t>(a2), static_cast<int>(a3));
+    if (number == __NR_tkill) return mundoSafeTgkill(getpid(), static_cast<pid_t>(a1), static_cast<int>(a2));
+#endif
+    return ::syscall(number, a1, a2, a3, a4, a5, a6);
+}
+
 static int phdrPltCallback(struct dl_phdr_info *info, size_t, void *) {
     if (!info || !info->dlpi_name) return 0;
     // Do not hook our own engine or linker/libc itself
@@ -449,7 +532,14 @@ static int phdrPltCallback(struct dl_phdr_info *info, size_t, void *) {
         {"statvfs", reinterpret_cast<void *>(hook_statvfs), reinterpret_cast<void **>(&orig_statvfs)},
         {"statvfs64", reinterpret_cast<void *>(hook_statvfs64), reinterpret_cast<void **>(&orig_statvfs64)},
         {"dlopen", reinterpret_cast<void *>(hook_dlopen), reinterpret_cast<void **>(&orig_dlopen)},
-        {"android_dlopen_ext", reinterpret_cast<void *>(hook_android_dlopen_ext), reinterpret_cast<void **>(&orig_android_dlopen_ext)}
+        {"android_dlopen_ext", reinterpret_cast<void *>(hook_android_dlopen_ext), reinterpret_cast<void **>(&orig_android_dlopen_ext)},
+        {"kill", reinterpret_cast<void *>(mundoSafeKill), reinterpret_cast<void **>(&sOrigKill)},
+        {"tgkill", reinterpret_cast<void *>(mundoSafeTgkill), reinterpret_cast<void **>(&sOrigTgkill)},
+        {"tkill", reinterpret_cast<void *>(mundoSafeTkill), nullptr},
+        {"raise", reinterpret_cast<void *>(mundoSafeRaise), reinterpret_cast<void **>(&sOrigRaise)},
+        {"pthread_kill", reinterpret_cast<void *>(mundoSafePthreadKill), reinterpret_cast<void **>(&sOrigPthreadKill)},
+        {"abort", reinterpret_cast<void *>(mundoSafeAbort), nullptr},
+        {"syscall", reinterpret_cast<void *>(mundoSafeSyscall), reinterpret_cast<void **>(&sOrigSyscall)}
     };
     size_t hookCount = sizeof(hooks) / sizeof(hooks[0]);
     long pageSize = sysconf(_SC_PAGESIZE);
