@@ -4,6 +4,13 @@ public final class MundoNative {
     private static volatile boolean sLoaded = false;
 
     static {
+        // Load the C++ runtime up-front. Plugins that need libc++_shared.so
+        // are dlopened later from memfd; if the runtime is loaded together
+        // with them, the linker rejects its IE-model TLS symbols.
+        try {
+            System.loadLibrary("c++_shared");
+        } catch (Throwable ignored) {
+        }
         try {
             System.loadLibrary("MundoEngine");
             sLoaded = true;
