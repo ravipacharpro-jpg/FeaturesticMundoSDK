@@ -680,12 +680,6 @@ static int mundoAnogsCrashFixCallback(struct dl_phdr_info *info, size_t, void *)
     const uintptr_t base = static_cast<uintptr_t>(info->dlpi_addr);
     if (sPatchedAnogsBase.load(std::memory_order_acquire) == base) return 1;
 
-    // The anogs patch stays scoped to BGMI, matching the SDK's original target lock.
-    if (!gActivePkg.empty() && gActivePkg != "com.pubg.imobile") {
-        LOGI("Skipping anogs auto-fix: activePkg=%s", gActivePkg.c_str());
-        return 0;
-    }
-
     static constexpr uint32_t kArm64RetInsn = 0xD65F03C0U;
     static constexpr uint32_t kArm64BrX8Insn = 0xD61F0100U;
     std::vector<uintptr_t> offsets;

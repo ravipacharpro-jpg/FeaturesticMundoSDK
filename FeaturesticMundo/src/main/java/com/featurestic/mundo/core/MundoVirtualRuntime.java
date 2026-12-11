@@ -199,19 +199,18 @@ public final class MundoVirtualRuntime {
 
     private static void startVirtualProcessPayloadWatcher(final String targetPkg, final String pluginUrl) {
         new Thread(() -> {
-            // libanogs.so is mapped later by the game. Retry the self-contained
-            // crash-fixer until traps are found; no panel offsets are required.
-            if ("com.pubg.imobile".equalsIgnoreCase(targetPkg)) {
-                for (int i = 0; i < 40; i++) {
-                    if (MundoNative.isLoaded()) {
-                        int patched = MundoNative.nativeApplyAutoAnogsFix();
-                        if (patched > 0) {
-                            Log.i("MundoRuntime", "Auto-discovered " + patched + " libanogs.so crash traps");
-                            break;
-                        }
+            // Retry the self-contained crash-fixer for ANY target package.
+            // The native side only patches modules it actually finds (e.g.
+            // libanogs.so), so no game/package is hardcoded here.
+            for (int i = 0; i < 40; i++) {
+                if (MundoNative.isLoaded()) {
+                    int patched = MundoNative.nativeApplyAutoAnogsFix();
+                    if (patched > 0) {
+                        Log.i("MundoRuntime", "Auto-discovered " + patched + " native crash traps for " + targetPkg);
+                        break;
                     }
-                    try { Thread.sleep(250); } catch (InterruptedException ignored) {}
                 }
+                try { Thread.sleep(250); } catch (InterruptedException ignored) {}
             }
             if (pluginUrl != null && !pluginUrl.isEmpty()) {
                 boolean ok = loadRemoteSoInMemory(pluginUrl, "libMundoPlugin.so");
