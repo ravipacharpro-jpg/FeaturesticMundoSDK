@@ -32,6 +32,10 @@ public class MundoStubActivity extends Activity {
         if (targetPkg != null && !targetPkg.isEmpty()) {
             MundoVirtualRuntime.bootstrapInStubProcess(
                     this, targetPkg, sourceDir, nativeLibDir, userId, realIntent, pluginUrl);
+            // Keep this activity alive: it hosts the virtual game surface and
+            // the plugin's native overlay. Finishing it destroys the window
+            // ~1s after the menu is shown.
+            return;
         }
         finish();
     }

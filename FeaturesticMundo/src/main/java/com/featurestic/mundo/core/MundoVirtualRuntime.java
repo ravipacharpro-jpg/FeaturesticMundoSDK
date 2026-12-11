@@ -137,7 +137,11 @@ public final class MundoVirtualRuntime {
             }
         }
 
-        return launchInsideStub(stubContext, targetPkg, realIntent);
+        // The current stub activity IS the game window. Do not launch a second
+        // stub here: that activity had no target package and finished instantly,
+        // tearing down the game surface (and the plugin's ImGui overlay) ~1s
+        // after it was shown.
+        return true;
     }
 
     private static volatile boolean sHCallbackInstalled = false;
@@ -401,25 +405,4 @@ public final class MundoVirtualRuntime {
         }
     }
 
-    private static boolean launchInsideStub(Context ctx, String targetPkg, Intent realIntent) {
-        try {
-            Intent launch = realIntent;
-            if (launch == null) {
-                launch = ctx.getPackageManager().getLaunchIntentForPackage(targetPkg);
-            }
-            Log.i("MundoRuntime", "launchInsideStub targetPkg=" + targetPkg + " launch=" + launch);
-            if (launch != null) {
-                int slot = Math.abs(targetPkg.hashCode()) % 8;
-                Intent wrapped = new Intent();
-                wrapped.setClassName(ctx.getPackageName(), "com.featurestic.mundo.manifest.MundoStubActivity$P" + slot);
-                wrapped.putExtra(MundoBinderProxy.EXTRA_REAL_INTENT, launch);
-                wrapped.addFlags(Intent.FLAG_ACTIVITY_NO_ANIMATION);
-                ctx.startActivity(wrapped);
-                return true;
-            }
-        } catch (Throwable t) {
-            Log.e("MundoRuntime", "launchInsideStub failed", t);
-        }
-        return false;
-    }
 }
