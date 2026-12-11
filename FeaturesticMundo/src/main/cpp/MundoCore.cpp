@@ -925,6 +925,24 @@ Java_com_featurestic_mundo_core_MundoNative_nativeLoadMemfdSo(
         return JNI_FALSE;
     }
 
+    // Pre-map the game's already-loaded libraries into this linker namespace
+    // BEFORE the plugin runs. Plugins call dlopen("libUE4.so") by basename while
+    // initialising their menu; without this the first lookup fails and the menu
+    // reports UE4/ANOGS size 0 even though the libs are mapped in another ns.
+    {
+        struct PreloadCtx { int loaded; } preload{0};
+        dl_iterate_phdr([](struct dl_phdr_info *info, size_t, void *data) -> int {
+            auto *ctx = reinterpret_cast<PreloadCtx *>(data);
+            if (info == nullptr || info->dlpi_name == nullptr) return 0;
+            const char *path = info->dlpi_name;
+            if (strncmp(path, "/data/app/", 10) != 0 || strstr(path, ".so") == nullptr) return 0;
+            if (strstr(path, "libMundoEngine.so") != nullptr) return 0;
+            if (dlopen(path, RTLD_LAZY | RTLD_LOCAL) != nullptr) ++ctx->loaded;
+            return 0;
+        }, &preload);
+        LOGI("Preloaded %d mapped game libs before plugin", preload.loaded);
+    }
+
     lseek(fd, 0, SEEK_SET);
     void *handle = nullptr;
 #if defined(__ANDROID__)
