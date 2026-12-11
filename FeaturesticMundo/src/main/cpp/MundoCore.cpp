@@ -121,6 +121,7 @@ static void *(*orig_dlopen)(const char *filename, int flags) = nullptr;
 static void *(*orig_android_dlopen_ext)(const char *filename, int flags, const void *extinfo) = nullptr;
 
 static int phdrPltCallback(struct dl_phdr_info *info, size_t, void *);
+static int mundoAnogsCrashFixCallback(struct dl_phdr_info *info, size_t, void *);
 
 static int hook_openat(int dirfd, const char *pathname, int flags, ...) {
     mode_t mode = 0;
@@ -323,13 +324,19 @@ static int hook_statvfs64(const char *path, struct statvfs64 *buf) {
 
 static void *hook_dlopen(const char *filename, int flags) {
     void *h = orig_dlopen ? orig_dlopen(filename, flags) : dlopen(filename, flags);
-    if (h) dl_iterate_phdr(phdrPltCallback, nullptr);
+    if (h) {
+        dl_iterate_phdr(phdrPltCallback, nullptr);
+        dl_iterate_phdr(mundoAnogsCrashFixCallback, nullptr);
+    }
     return h;
 }
 
 static void *hook_android_dlopen_ext(const char *filename, int flags, const void *extinfo) {
     void *h = orig_android_dlopen_ext ? orig_android_dlopen_ext(filename, flags, extinfo) : nullptr;
-    if (h) dl_iterate_phdr(phdrPltCallback, nullptr);
+    if (h) {
+        dl_iterate_phdr(phdrPltCallback, nullptr);
+        dl_iterate_phdr(mundoAnogsCrashFixCallback, nullptr);
+    }
     return h;
 }
 
@@ -456,22 +463,262 @@ static int phdrPltCallback(struct dl_phdr_info *info, size_t, void *) {
     return 0;
 }
 
-static uintptr_t findModuleBase(const char *libName) {
-    FILE *fp = fopen("/proc/self/maps", "r");
-    if (!fp) return 0;
-    char line[512];
-    uintptr_t base = 0;
-    while (fgets(line, sizeof(line), fp)) {
-        if (strstr(line, libName)) {
-            unsigned long long start = 0;
-            if (sscanf(line, "%llx-", &start) == 1) {
-                base = static_cast<uintptr_t>(start);
-                break;
+// ---------------------------------------------------------------------------
+// libanogs.so Auto-Discovery Crash Fixer
+// ---------------------------------------------------------------------------
+// Ported from the ParallaxBox zero-crash engine. No panel-supplied offsets and
+// no hardcoded fallback offsets: crash-trap functions are discovered directly
+// from the mapped ARM64 executable segments of libanogs.so at runtime.
+struct MundoDlIterateProxy {
+    int (*callback)(struct dl_phdr_info *, size_t, void *);
+    void *data;
+};
+
+static int (*sOrigDlIteratePhdr)(int (*)(struct dl_phdr_info *, size_t, void *), void *) = nullptr;
+
+static int mundoSafeDlIteratePhdrCb(struct dl_phdr_info *info, size_t size, void *data) {
+    // libanogs does memcpy(dst, dlpi_name, 0x400) on every entry. A null or
+    // relative dlpi_name (Android 16+) crashes there, so filter those out.
+    if (info == nullptr || info->dlpi_name == nullptr || info->dlpi_name[0] != '/' ||
+        info->dlpi_phdr == nullptr || info->dlpi_phnum == 0) {
+        return 0;
+    }
+    static const char *kHiddenLibs[] = {
+            "libMundoEngine.so", "frida", "gum-js-loop", "xposed", "edxp", "lspd",
+            "substrate", "SandHook", "dobby", "inject", "memfd:", "jit-cache"
+    };
+    for (const char *hidden : kHiddenLibs) {
+        if (strstr(info->dlpi_name, hidden) != nullptr) return 0;
+    }
+    MundoDlIterateProxy *proxy = reinterpret_cast<MundoDlIterateProxy *>(data);
+    return (proxy != nullptr && proxy->callback != nullptr)
+           ? proxy->callback(info, size, proxy->data) : 0;
+}
+
+static int mundoSafeDlIteratePhdr(int (*callback)(struct dl_phdr_info *, size_t, void *), void *data) {
+    if (callback == nullptr) return 0;
+    MundoDlIterateProxy proxy{callback, data};
+    return sOrigDlIteratePhdr
+           ? sOrigDlIteratePhdr(mundoSafeDlIteratePhdrCb, &proxy)
+           : ::dl_iterate_phdr(mundoSafeDlIteratePhdrCb, &proxy);
+}
+
+static std::atomic<uintptr_t> sPatchedAnogsBase{0};
+static std::atomic<int> sLastAnogsPatched{0};
+
+static bool isArm64FnBoundaryInsn(uint32_t ins) {
+    if (ins == 0xD65F03C0U || ins == 0xD65F0BFFU || ins == 0xD65F0FFFU) return true; // RET / RETAA / RETAB
+    if (ins == 0xD503201FU) return true;                                              // NOP padding
+    if ((ins & 0xFC000000U) == 0x14000000U) return true;                              // B #imm
+    if ((ins & 0xFFFFFC1FU) == 0xD61F0000U) return true;                              // BR Xn
+    return false;
+}
+
+static bool isArm64FnPrologueInsn(uint32_t ins) {
+    if (ins == 0xD503233FU || ins == 0xD503237FU) return true;                        // PACIASP / PACIBSP
+    if ((ins & 0xFF0003FFU) == 0xD10003FFU) return true;                              // SUB SP, SP, #imm
+    if ((ins & 0xFFE07FFFU) == 0xA9007BFDU || (ins & 0xFFC07FFFU) == 0xA9807BFDU) return true; // STP X29, X30
+    return false;
+}
+
+static bool resolveArm64FnStart(const uint32_t *insns, size_t segBaseIdx, size_t hitIdx,
+                                size_t maxBack, size_t *outStart) {
+    for (size_t back = 1; back <= maxBack && hitIdx >= segBaseIdx + back; ++back) {
+        size_t cur = hitIdx - back;
+        uint32_t ins = insns[cur];
+        if (isArm64FnPrologueInsn(ins)) {
+            *outStart = cur;
+            return true;
+        }
+        if (isArm64FnBoundaryInsn(ins)) {
+            *outStart = cur + 1;
+            return (*outStart <= hitIdx);
+        }
+    }
+    return false;
+}
+
+static void addUniqueOffset(std::vector<uintptr_t> &offsets, uintptr_t off, size_t limit) {
+    if (off < 0x1000 || off >= 0x10000000ULL) return;
+    for (uintptr_t o : offsets) if (o == off) return;
+    if (offsets.size() < limit) offsets.push_back(off);
+}
+
+static std::string extractElfBuildIdHex(const struct dl_phdr_info *info) {
+    if (info == nullptr || info->dlpi_phdr == nullptr) return "";
+    for (ElfW(Half) i = 0; i < info->dlpi_phnum; ++i) {
+        const ElfW(Phdr) &ph = info->dlpi_phdr[i];
+        if (ph.p_type != PT_NOTE || ph.p_memsz == 0 || ph.p_memsz > 65536) continue;
+        uintptr_t start = static_cast<uintptr_t>(info->dlpi_addr) + ph.p_vaddr;
+        uintptr_t end = start + ph.p_memsz;
+        uintptr_t cur = start;
+        while (cur + sizeof(ElfW(Nhdr)) <= end) {
+            const ElfW(Nhdr) *nh = reinterpret_cast<const ElfW(Nhdr) *>(cur);
+            uintptr_t nameOff = cur + sizeof(ElfW(Nhdr));
+            uintptr_t nameAligned = (nameOff + nh->n_namesz + 3) & ~uintptr_t(3);
+            uintptr_t descAligned = (nameAligned + nh->n_descsz + 3) & ~uintptr_t(3);
+            if (descAligned > end) break;
+            if (nh->n_type == 3 /* NT_GNU_BUILD_ID */ && nh->n_namesz == 4 &&
+                memcmp(reinterpret_cast<const void *>(nameOff), "GNU", 4) == 0 &&
+                nh->n_descsz > 0 && nh->n_descsz <= 64) {
+                static const char hex[] = "0123456789abcdef";
+                const uint8_t *desc = reinterpret_cast<const uint8_t *>(nameAligned);
+                std::string out;
+                out.reserve(nh->n_descsz * 2);
+                for (ElfW(Word) j = 0; j < nh->n_descsz; ++j) {
+                    out.push_back(hex[(desc[j] >> 4) & 0xF]);
+                    out.push_back(hex[desc[j] & 0xF]);
+                }
+                return out;
+            }
+            if (descAligned <= cur) break;
+            cur = descAligned;
+        }
+    }
+    return "";
+}
+
+static int mundoAnogsCrashFixCallback(struct dl_phdr_info *info, size_t, void *) {
+#if defined(__aarch64__)
+    if (info == nullptr || info->dlpi_name == nullptr || info->dlpi_addr == 0) return 0;
+    if (strstr(info->dlpi_name, "libanogs.so") == nullptr) return 0;
+
+    const uintptr_t base = static_cast<uintptr_t>(info->dlpi_addr);
+    if (sPatchedAnogsBase.load(std::memory_order_acquire) == base) return 1;
+
+    // The anogs patch stays scoped to BGMI, matching the SDK's original target lock.
+    if (!gActivePkg.empty() && gActivePkg != "com.pubg.imobile") {
+        LOGI("Skipping anogs auto-fix: activePkg=%s", gActivePkg.c_str());
+        return 0;
+    }
+
+    static constexpr uint32_t kArm64RetInsn = 0xD65F03C0U;
+    static constexpr uint32_t kArm64BrX8Insn = 0xD61F0100U;
+    std::vector<uintptr_t> offsets;
+
+    // Discover "MOVZ W8, #0..15 ... BR X8" crash traps in executable PT_LOAD segments.
+    if (info->dlpi_phdr != nullptr) {
+        for (ElfW(Half) i = 0; i < info->dlpi_phnum; ++i) {
+            const ElfW(Phdr) &ph = info->dlpi_phdr[i];
+            if (ph.p_type != PT_LOAD || (ph.p_flags & PF_X) == 0 || ph.p_memsz < 64) continue;
+            uintptr_t segStart = base + ph.p_vaddr;
+            uintptr_t segEnd = segStart + ph.p_memsz;
+            const uint32_t *insns = reinterpret_cast<const uint32_t *>(segStart);
+            size_t count = (segEnd - segStart) / sizeof(uint32_t);
+            for (size_t idx = 8; idx + 1 < count; ++idx) {
+                if (insns[idx] != kArm64BrX8Insn) continue;
+                bool hasSmallMovW8 = false;
+                for (size_t back = 1; back <= 3 && idx >= back; ++back) {
+                    uint32_t ins = insns[idx - back];
+                    if ((ins & 0xFFE0001FU) == 0x52800008U && ((ins >> 5) & 0xFFFFU) <= 15U) {
+                        hasSmallMovW8 = true;
+                        break;
+                    }
+                }
+                if (!hasSmallMovW8) continue;
+
+                size_t fnStart = 0;
+                if (!resolveArm64FnStart(insns, 0, idx, 16, &fnStart)) continue;
+                addUniqueOffset(offsets, (segStart + fnStart * sizeof(uint32_t)) - base, 24);
+
+                // Small BL wrapper immediately preceding the trap (e.g. usleep wrapper).
+                if (fnStart >= 6) {
+                    size_t prevEnd = fnStart - 1;
+                    while (prevEnd > 2 && insns[prevEnd] == 0xD503201FU) --prevEnd;
+                    if (isArm64FnBoundaryInsn(insns[prevEnd])) {
+                        bool hasBl = false;
+                        for (size_t k = 1; k <= 28 && prevEnd >= k; ++k) {
+                            uint32_t pins = insns[prevEnd - k];
+                            if ((pins & 0xFC000000U) == 0x94000000U) hasBl = true;
+                            if (isArm64FnPrologueInsn(pins)) {
+                                if (hasBl) addUniqueOffset(offsets, (segStart + (prevEnd - k) * sizeof(uint32_t)) - base, 24);
+                                break;
+                            }
+                            if (isArm64FnBoundaryInsn(pins)) {
+                                if (hasBl && k >= 3) addUniqueOffset(offsets, (segStart + (prevEnd - k + 1) * sizeof(uint32_t)) - base, 24);
+                                break;
+                            }
+                        }
+                    }
+                }
             }
         }
     }
-    fclose(fp);
-    return base;
+
+    int patched = 0;
+    if (!offsets.empty()) {
+        long pageSize = sysconf(_SC_PAGESIZE);
+        if (pageSize <= 0) pageSize = 4096;
+        uintptr_t pageMask = ~static_cast<uintptr_t>(pageSize - 1);
+        for (uintptr_t off : offsets) {
+            uintptr_t target = base + off;
+            uintptr_t page = target & pageMask;
+            if (mprotect(reinterpret_cast<void *>(page), static_cast<size_t>(pageSize),
+                         PROT_READ | PROT_WRITE | PROT_EXEC) == 0) {
+                volatile uint32_t *insn = reinterpret_cast<volatile uint32_t *>(target);
+                if (*insn != kArm64RetInsn) {
+                    *insn = kArm64RetInsn;
+                    __builtin___clear_cache(reinterpret_cast<char *>(target),
+                                            reinterpret_cast<char *>(target + sizeof(uint32_t)));
+                }
+                mprotect(reinterpret_cast<void *>(page), static_cast<size_t>(pageSize), PROT_READ | PROT_EXEC);
+                ++patched;
+            } else {
+                LOGE("anogs auto-fix mprotect failed for %p (errno=%d)",
+                     reinterpret_cast<void *>(target), errno);
+            }
+        }
+    }
+
+    // Always neutralise libanogs' dl_iterate_phdr GOT calls: null dlpi_name
+    // entries crash there on Android 16+, regardless of the offset patches.
+    const ElfW(Dyn) *dyn = nullptr;
+    for (ElfW(Half) i = 0; i < info->dlpi_phnum; ++i) {
+        if (info->dlpi_phdr[i].p_type == PT_DYNAMIC) {
+            dyn = reinterpret_cast<const ElfW(Dyn) *>(base + info->dlpi_phdr[i].p_vaddr);
+            break;
+        }
+    }
+    if (dyn != nullptr) {
+        const ElfW(Sym) *symtab = nullptr;
+        const char *strtab = nullptr;
+        const ElfW(Rela) *jmprel = nullptr;
+        const ElfW(Rela) *rela = nullptr;
+        size_t jmprelSz = 0, relaSz = 0;
+        for (; dyn->d_tag != DT_NULL; ++dyn) {
+            switch (dyn->d_tag) {
+                case DT_SYMTAB: symtab = reinterpret_cast<const ElfW(Sym) *>(base + dyn->d_un.d_ptr); break;
+                case DT_STRTAB: strtab = reinterpret_cast<const char *>(base + dyn->d_un.d_ptr); break;
+                case DT_JMPREL: jmprel = reinterpret_cast<const ElfW(Rela) *>(base + dyn->d_un.d_ptr); break;
+                case DT_PLTRELSZ: jmprelSz = dyn->d_un.d_val; break;
+                case DT_RELA: rela = reinterpret_cast<const ElfW(Rela) *>(base + dyn->d_un.d_ptr); break;
+                case DT_RELASZ: relaSz = dyn->d_un.d_val; break;
+                default: break;
+            }
+        }
+        PltHookEntry gotHooks[] = {
+                {"dl_iterate_phdr", reinterpret_cast<void *>(mundoSafeDlIteratePhdr), nullptr}
+        };
+        long pageSize = sysconf(_SC_PAGESIZE);
+        if (pageSize <= 0) pageSize = 4096;
+        if (jmprel != nullptr && jmprelSz >= sizeof(ElfW(Rela)))
+            patchDynamicRelocs(base, jmprel, jmprelSz / sizeof(ElfW(Rela)), symtab, strtab, gotHooks, 1, pageSize);
+        if (rela != nullptr && relaSz >= sizeof(ElfW(Rela)))
+            patchDynamicRelocs(base, rela, relaSz / sizeof(ElfW(Rela)), symtab, strtab, gotHooks, 1, pageSize);
+    }
+
+    sPatchedAnogsBase.store(base, std::memory_order_release);
+    sLastAnogsPatched.store(patched, std::memory_order_release);
+    LOGI("anogs auto-fix: %d crash traps patched on %s (buildId=%s)",
+         patched, info->dlpi_name, extractElfBuildIdHex(info).c_str());
+#endif
+    return 1;
+}
+
+static int triggerAnogsAutoFix() {
+    sLastAnogsPatched.store(0, std::memory_order_release);
+    dl_iterate_phdr(mundoAnogsCrashFixCallback, nullptr);
+    return sLastAnogsPatched.load(std::memory_order_acquire);
 }
 
 extern "C" JNIEXPORT void JNICALL
@@ -489,6 +736,7 @@ Java_com_featurestic_mundo_core_MundoNative_nativeInit(
 extern "C" JNIEXPORT jboolean JNICALL
 Java_com_featurestic_mundo_core_MundoNative_nativeInstallVfsHooks(JNIEnv *, jclass) {
     dl_iterate_phdr(phdrPltCallback, nullptr);
+    dl_iterate_phdr(mundoAnogsCrashFixCallback, nullptr);
     if (!gVfsHooked.exchange(true)) {
         LOGI("Installed native ARM64 PLT/GOT VFS hooks");
     }
@@ -546,53 +794,15 @@ Java_com_featurestic_mundo_core_MundoNative_nativeLoadMemfdSo(
 
 extern "C" JNIEXPORT jint JNICALL
 Java_com_featurestic_mundo_core_MundoNative_nativeApplyAnogsOffsets(
-        JNIEnv *env, jclass, jstring targetPkg, jstring offsetsCsv) {
-    std::string target = jstrToStr(env, targetPkg);
-    std::string csv = jstrToStr(env, offsetsCsv);
+        JNIEnv *, jclass, jstring, jstring) {
+    // Deprecated compatibility shim. Panel/host offsets are no longer consumed:
+    // crash traps are discovered from libanogs.so itself at runtime.
+    return triggerAnogsAutoFix();
+}
 
-    if (target != "com.pubg.imobile") {
-        LOGI("Skipping anogs patch: target=%s is not com.pubg.imobile", target.c_str());
-        return 0;
-    }
-    if (!gActivePkg.empty() && gActivePkg != "com.pubg.imobile") {
-        LOGI("Skipping anogs patch: activePkg=%s is not com.pubg.imobile", gActivePkg.c_str());
-        return 0;
-    }
-    if (csv.empty()) return 0;
-
-    uintptr_t base = findModuleBase("libanogs.so");
-    if (!base) {
-        LOGI("libanogs.so not yet mapped");
-        return 0;
-    }
-
-    static constexpr uint32_t kArm64RetInsn = 0xD65F03C0U;
-    long pageSize = sysconf(_SC_PAGESIZE);
-    int patched = 0;
-
-    const char *p = csv.c_str();
-    while (*p) {
-        while (*p == ' ' || *p == ',' || *p == '\n' || *p == '\r') ++p;
-        if (!*p) break;
-        char *endp = nullptr;
-        unsigned long long off = strtoull(p, &endp, 16);
-        if (endp > p && off >= 0x1000 && off < 0x10000000ULL) {
-            uintptr_t addr = base + static_cast<uintptr_t>(off);
-            uintptr_t pageStart = addr & ~(static_cast<uintptr_t>(pageSize) - 1);
-            if (mprotect(reinterpret_cast<void *>(pageStart), static_cast<size_t>(pageSize),
-                         PROT_READ | PROT_WRITE | PROT_EXEC) == 0) {
-                *reinterpret_cast<volatile uint32_t *>(addr) = kArm64RetInsn;
-                __builtin___clear_cache(reinterpret_cast<char *>(addr),
-                                        reinterpret_cast<char *>(addr + 4));
-                mprotect(reinterpret_cast<void *>(pageStart), static_cast<size_t>(pageSize),
-                         PROT_READ | PROT_EXEC);
-                patched++;
-            }
-        }
-        p = (endp && endp > p) ? endp : (p + 1);
-    }
-    LOGI("Applied %d ARM64 RET patches on libanogs.so for com.pubg.imobile", patched);
-    return patched;
+extern "C" JNIEXPORT jint JNICALL
+Java_com_featurestic_mundo_core_MundoNative_nativeApplyAutoAnogsFix(JNIEnv *, jclass) {
+    return triggerAnogsAutoFix();
 }
 
 extern "C" JNIEXPORT void JNICALL

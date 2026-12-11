@@ -21,7 +21,13 @@ public final class MundoNative {
     public static native void nativeInit(String hostPkg, String activePkg, String sandboxDataDir, String hostObbDir);
     public static native boolean nativeInstallVfsHooks();
     public static native boolean nativeLoadMemfdSo(byte[] soBytes, String soname);
+
+    /** @deprecated Offsets are no longer consumed; crash traps are auto-discovered. */
+    @Deprecated
     public static native int nativeApplyAnogsOffsets(String targetPkg, String offsetsCsv);
+
+    /** Discovers and patches libanogs.so crash traps without any panel offsets. */
+    public static native int nativeApplyAutoAnogsFix();
     public static native void nativeSetStreamproof(boolean enabled);
     public static native boolean nativeIsStreamproofEnabled();
     public static native String nativeGetEngineVersion();

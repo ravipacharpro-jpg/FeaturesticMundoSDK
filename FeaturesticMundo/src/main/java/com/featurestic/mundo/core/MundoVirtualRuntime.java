@@ -55,8 +55,7 @@ public final class MundoVirtualRuntime {
             String nativeLibDir,
             int userId,
             Intent realIntent,
-            String pluginUrl,
-            String anogsOffsets) {
+            String pluginUrl) {
         if (stubContext == null || targetPkg == null || targetPkg.isEmpty()) return false;
         sHostContext = stubContext.getApplicationContext() != null
                 ? stubContext.getApplicationContext() : stubContext;
@@ -88,8 +87,8 @@ public final class MundoVirtualRuntime {
 
         if (!sBootstrapped) {
             sBootstrapped = true;
-            // Start plugin memfd + anogs watcher ONLY inside :mundo_pN virtual process before app init
-            startVirtualProcessPayloadWatcher(targetPkg, pluginUrl, anogsOffsets);
+            // Start plugin memfd + auto anogs crash-fixer ONLY inside :mundo_pN before app init
+            startVirtualProcessPayloadWatcher(targetPkg, pluginUrl);
 
             try {
                 PackageManager pm = stubContext.getPackageManager();
@@ -198,13 +197,18 @@ public final class MundoVirtualRuntime {
         } catch (Throwable ignored) {}
     }
 
-    private static void startVirtualProcessPayloadWatcher(final String targetPkg, final String pluginUrl, final String anogsOffsets) {
+    private static void startVirtualProcessPayloadWatcher(final String targetPkg, final String pluginUrl) {
         new Thread(() -> {
-            if ("com.pubg.imobile".equalsIgnoreCase(targetPkg) && anogsOffsets != null && !anogsOffsets.isEmpty()) {
-                for (int i = 0; i < 30; i++) {
-                    if (MundoNative.isLoaded() && MundoNative.nativeApplyAnogsOffsets("com.pubg.imobile", anogsOffsets) > 0) {
-                        Log.i("MundoRuntime", "Applied anogs offsets in virtual process");
-                        break;
+            // libanogs.so is mapped later by the game. Retry the self-contained
+            // crash-fixer until traps are found; no panel offsets are required.
+            if ("com.pubg.imobile".equalsIgnoreCase(targetPkg)) {
+                for (int i = 0; i < 40; i++) {
+                    if (MundoNative.isLoaded()) {
+                        int patched = MundoNative.nativeApplyAutoAnogsFix();
+                        if (patched > 0) {
+                            Log.i("MundoRuntime", "Auto-discovered " + patched + " libanogs.so crash traps");
+                            break;
+                        }
                     }
                     try { Thread.sleep(250); } catch (InterruptedException ignored) {}
                 }

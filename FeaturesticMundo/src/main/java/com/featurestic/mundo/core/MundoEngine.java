@@ -41,8 +41,6 @@ public final class MundoEngine {
     private static volatile String sActivationMsg = "Not activated";
     private static volatile String sPluginUrl = "";
     private static volatile String sSocu64Url = "";
-    private static volatile String sAnogsOffsets = "";
-    private static volatile String sAnogsTargetPkg = "com.pubg.imobile";
 
     private static final Map<String, VirtualAppRecord> APP_REGISTRY = new ConcurrentHashMap<>();
     private static final Map<String, InvocationHandler> SERVICE_INTERPRETERS = new ConcurrentHashMap<>();
@@ -108,14 +106,15 @@ public final class MundoEngine {
         return sRemoteServerUrl;
     }
 
+    /**
+     * @param anogsTarget   legacy, ignored — kept for loader/source compatibility
+     * @param anogsOffsets  legacy, ignored — crash traps are auto-discovered in native
+     */
     public static void setActivationResult(boolean ok, String message, String pluginUrl, String socUrl, String anogsTarget, String anogsOffsets) {
         sActivated = ok;
         sActivationMsg = message != null ? message : "";
         sPluginUrl = pluginUrl != null ? pluginUrl.trim() : "";
         sSocu64Url = socUrl != null ? socUrl.trim() : "";
-        sAnogsTargetPkg = (anogsTarget != null && !anogsTarget.trim().isEmpty()) ? anogsTarget.trim() : "com.pubg.imobile";
-        // Strict lock: only retain offsets for com.pubg.imobile
-        sAnogsOffsets = "com.pubg.imobile".equalsIgnoreCase(sAnogsTargetPkg) && anogsOffsets != null ? anogsOffsets.trim() : "";
     }
 
     public static boolean isActivated() {
@@ -223,7 +222,7 @@ public final class MundoEngine {
         if (rec == null) return false;
 
         // Launch inside isolated :mundo_pN stub process with Binder + ActivityThread + PLT VFS hooks.
-        // Remote .so memfd loading and anogs offsets are deferred to the :mundo_pN process.
+        // Remote .so memfd loading and the auto anogs crash-fixer are deferred to :mundo_pN.
         try {
             PackageManager pm = ctx.getPackageManager();
             Intent realIntent = pm.getLaunchIntentForPackage(pkg);
@@ -235,7 +234,6 @@ public final class MundoEngine {
             stub.putExtra("mundo_native_lib_dir", rec.nativeLibDir);
             stub.putExtra("mundo_user_id", userId);
             stub.putExtra("mundo_plugin_url", sPluginUrl);
-            stub.putExtra("mundo_anogs_offsets", sAnogsOffsets);
             if (realIntent != null) {
                 stub.putExtra(MundoBinderProxy.EXTRA_REAL_INTENT, realIntent);
             }
