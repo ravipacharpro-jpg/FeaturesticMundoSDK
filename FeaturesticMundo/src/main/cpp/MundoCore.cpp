@@ -1036,6 +1036,13 @@ Java_com_featurestic_mundo_core_MundoNative_nativeLoadMemfdSo(
         return JNI_FALSE;
     }
     LOGI("Loaded RAM-only .so via memfd: %s (%lld ms total)", name.c_str(), nowMs() - tStart);
+
+    // The plugin was dlopened after the initial hook pass. Patch its fresh
+    // GOT/PLT now, otherwise its open()/abort() calls bypass the urandom shim
+    // and the self-kill guard (random_device crash).
+    dl_iterate_phdr(phdrPltCallback, nullptr);
+    dl_iterate_phdr(mundoAnogsCrashFixCallback, nullptr);
+    LOGI("Patched PLT/GOT for memfd plugin (%lld ms)", nowMs() - tStart);
     return JNI_TRUE;
 }
 

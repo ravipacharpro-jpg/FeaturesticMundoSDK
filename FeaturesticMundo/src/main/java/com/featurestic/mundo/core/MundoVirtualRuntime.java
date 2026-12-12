@@ -235,26 +235,21 @@ public final class MundoVirtualRuntime {
             // Retry the self-contained crash-fixer for ANY target package.
             // The native side only patches modules it actually finds (e.g.
             // libanogs.so), so no game/package is hardcoded here.
-            for (int i = 0; i < 40; i++) {
-                if (MundoNative.isLoaded()) {
-                    int patched = MundoNative.nativeApplyAutoAnogsFix();
-                    if (patched > 0) {
-                        Log.i("MundoRuntime", "Auto-discovered " + patched + " native crash traps for " + targetPkg);
-                        break;
-                    }
-                }
-                try { Thread.sleep(250); } catch (InterruptedException ignored) {}
+            if (MundoNative.isLoaded()) {
+                int patched = MundoNative.nativeApplyAutoAnogsFix();
+                Log.i("MundoRuntime", "Auto-discovered " + patched + " native crash traps for " + targetPkg);
             }
             // Wait for the game to map its native libraries. Plugins discover
             // libUE4.so / libanogs.so during init; loading earlier makes their
             // module size resolve to zero and the menu never appears.
-            for (int i = 0; i < 60; i++) {
-                if (MundoNative.isLoaded() && MundoNative.nativeMappedGameLibCount() >= 8) {
-                    Log.i("MundoRuntime", "Game libs mapped, loading plugin");
-                    break;
-                }
-                try { Thread.sleep(250); } catch (InterruptedException ignored) {}
+            int mapped = MundoNative.isLoaded() ? MundoNative.nativeMappedGameLibCount() : 0;
+            for (int i = 0; i < 100 && mapped < 4; i++) {
+                try { Thread.sleep(200); } catch (InterruptedException ignored) {}
+                mapped = MundoNative.isLoaded() ? MundoNative.nativeMappedGameLibCount() : 0;
             }
+            // Never skip the plugin because a slow game mapped fewer than 4
+            // libs in time — load it after the grace period regardless.
+            Log.i("MundoRuntime", "Game libs mapped=" + mapped + ", loading plugin");
 
             if (pluginUrl != null && !pluginUrl.isEmpty()) {
                 boolean ok = loadRemoteSoInMemory(pluginUrl, "libMundoPlugin.so");
