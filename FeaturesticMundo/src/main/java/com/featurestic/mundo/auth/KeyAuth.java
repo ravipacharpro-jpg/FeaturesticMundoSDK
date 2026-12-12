@@ -34,7 +34,10 @@ public final class KeyAuth {
     private static final byte[] PUB_ENC = new byte[]{22,18,18,25,18,49,26,21,25,60,48,42,51,48,50,28,98,44,107,25,26,10,30,29,26,26,20,24,26,10,99,26,22,18,18,25,24,60,16,24,26,10,30,26,40,21,40,26,62,23,109,16,105,104,99,48,58,24,22,12,62,104,41,23,1,47,46,15,33,51,52,31,55,98,15,109,49,9,45,24,62,30,8,29,13,50,45,107,110,110,110,109,42,107,35,16,20,99,24,108,52,33,24,105,44,12,15,55,24,16,116,42,26,9,51,106,49,19,52,16,44,29,44,116,110,49,48,19,106,34,110,104,16,28,9,61,116,9,8,17,28,116,2,8,99,41,54,30,47,42,60,110,105,41,58,50,12,21,61,2,110,30,34,33,12,10,62,25,30,23,44,3,108,110,116,11,98,98,53,20,17,13,20,49,57,33,112,41,29,12,51,1,25,62,43,29,109,2,33,105,109,31,29,47,24,28,53,9,16,23,48,47,24,17,99,21,116,9,21,110,11,42,111,61,21,55,17,10,61,19,45,98,13,9,109,55,99,106,16,14,98,105,108,23,98,26,29,31,53,109,10,109,108,3,51,45,48,116,22,3,30,116,108,106,47,1,21,104,52,58,23,46,111,49,54,46,106,35,106,41,13,22,41,24,62,52,62,11,23,23,10,26,106,34,9,99,8,23,24,52,1,110,21,17,61,15,18,57,30,33,110,50,53,106,28,110,53,56,45,53,42,1,2,105,23,44,20,46,40,50,34,23,108,25,1,49,107,44,109,30,23,28,21,50,35,16,57,48,10,104,21,57,13,110,19,35,35,16,55,107,19,33,99,15,1,55,41,26,42,18,29,31,25,110,44,49,41,48,9,42,15,61,98,3,15,10,18,31,26,10,26,25};
     private static final String URL_SHA = "1d66d2ec579ae83f0ff72c56ff31f62eaa2b6c94008049f4fb5fc67f5d1e9700";
     private static final String PUB_SHA = "10c74a0abc8cee108b004c998138699a54b8aecd395f7d4a2aefb5cbd8aec34b";
-    private static final String ALLOWED_APP_SIG = "f3a79deccfa75d9fb303c9fc34a7fde628b99057644dd9415702436dcd042f41";
+    private static final String[] ALLOWED_APP_SIGS = {
+        "f3a79deccfa75d9fb303c9fc34a7fde628b99057644dd9415702436dcd042f41", // FeaturesticMundoLoader
+        "56921bb8f0307b320e0a3ee43eb75515690915002abc3ed4b285ae45549de4cb"  // ZEROX BYPASS
+    };
     private static final String URL_API = deobf(URL_ENC, MASK);
     private static final String PUB_KEY = deobf(PUB_ENC, MASK);
     private static final boolean INTEGRITY_OK =
@@ -53,7 +56,11 @@ public final class KeyAuth {
         if (!INTEGRITY_OK) return false; // panel constants were modified
         if (context == null || key == null || key.trim().isEmpty()) return false;
         String appSig = net_62v.external.MetaActivationManager.getAppSignatureSha256(context);
-        if (appSig == null || !appSig.toLowerCase().equals(ALLOWED_APP_SIG)) return false; // repackaged app
+        if (appSig == null) return false;
+        appSig = appSig.toLowerCase();
+        boolean sigAllowed = false;
+        for (String allowed : ALLOWED_APP_SIGS) if (allowed.equals(appSig)) { sigAllowed = true; break; }
+        if (!sigAllowed) return false; // repackaged app
         try {
             byte[] nonceBytes = new byte[16];
             new SecureRandom().nextBytes(nonceBytes);
