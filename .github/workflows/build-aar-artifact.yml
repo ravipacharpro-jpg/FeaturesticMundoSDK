@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   build:
@@ -40,9 +40,13 @@ jobs:
           ./gradlew :FeaturesticMundo:assembleRelease --no-daemon --stacktrace
           ls -lh FeaturesticMundo/build/outputs/aar/
 
-      - name: Upload AAR Artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: FeaturesticMundo-withPanelKey
-          path: FeaturesticMundo/build/outputs/aar/FeaturesticMundo-release.aar
-          if-no-files-found: error
+      - name: Publish AAR as release asset
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          mkdir -p dist
+          cp FeaturesticMundo/build/outputs/aar/FeaturesticMundo-release.aar dist/FeaturesticMundo-withPanelKey.aar
+          gh release create "panel-aar-$GITHUB_RUN_ID" dist/FeaturesticMundo-withPanelKey.aar \
+            --title "FeaturesticMundo panel AAR (run $GITHUB_RUN_ID)" \
+            --notes "Latest FeaturesticSDK panel-enabled SDK built from $GITHUB_SHA" \
+            --target "$GITHUB_SHA"
