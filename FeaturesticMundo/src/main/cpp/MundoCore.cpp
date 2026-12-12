@@ -22,6 +22,9 @@
 #include <dirent.h>
 #include <signal.h>
 #include <pthread.h>
+#include <time.h>
+#include <cstdint>
+#include <chrono>
 #include <android/log.h>
 
 #define TAG "MundoEngine"
@@ -35,6 +38,50 @@
 #define __NR_memfd_create 385
 #endif
 #endif
+#ifndef __NR_getrandom
+#define __NR_getrandom 318
+#endif
+
+static long long nowMs() {
+    struct timespec ts{};
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (long long)ts.tv_sec * 1000LL + ts.tv_nsec / 1000000LL;
+}
+
+// The virtualized game process has no usable /dev/urandom, so C++ plugins that
+// call std::random_device throw and abort. Hand them a kernel-seeded memfd
+// instead; each open gets its own file offset.
+static bool isRandomPath(const char *p) {
+    return p && (strcmp(p, "/dev/urandom") == 0 || strcmp(p, "/dev/random") == 0
+                 || strcmp(p, "/dev/arandom") == 0);
+}
+
+static int makeRandomFd() {
+    unsigned char buf[4096];
+    size_t filled = 0;
+    while (filled < sizeof(buf)) {
+        ssize_t n = syscall(__NR_getrandom, buf + filled, sizeof(buf) - filled, 0);
+        if (n > 0) { filled += (size_t)n; continue; }
+        if (n < 0 && errno == EINTR) continue;
+        break;
+    }
+    if (filled == 0) {
+        struct timespec ts{};
+        clock_gettime(CLOCK_MONOTONIC, &ts);
+        uint64_t seed = ((uint64_t)ts.tv_sec << 32) ^ (uint64_t)ts.tv_nsec
+                        ^ (uintptr_t)buf ^ (uintptr_t)&ts;
+        for (size_t i = 0; i < sizeof(buf); ++i) {
+            seed = seed * 6364136223846793005ULL + 1442695040888963407ULL;
+            buf[i] = (unsigned char)(seed >> 33);
+        }
+        filled = sizeof(buf);
+    }
+    int fd = static_cast<int>(syscall(__NR_memfd_create, "mundo_urandom", 1U));
+    if (fd < 0) return -1;
+    if (write(fd, buf, filled) != (ssize_t)filled) { close(fd); return -1; }
+    lseek(fd, 0, SEEK_SET);
+    return fd;
+}
 
 static std::string gHostPkg;
 static std::string gActivePkg;
@@ -127,6 +174,10 @@ static int phdrPltCallback(struct dl_phdr_info *info, size_t, void *);
 static int mundoAnogsCrashFixCallback(struct dl_phdr_info *info, size_t, void *);
 
 static int hook_openat(int dirfd, const char *pathname, int flags, ...) {
+    if (isRandomPath(pathname)) {
+        int rfd = makeRandomFd();
+        if (rfd >= 0) return rfd;
+    }
     mode_t mode = 0;
     if (flags & (O_CREAT | O_TMPFILE)) {
         va_list ap;
@@ -145,6 +196,10 @@ static int hook_openat(int dirfd, const char *pathname, int flags, ...) {
 }
 
 static int hook_openat_2(int dirfd, const char *pathname, int flags) {
+    if (isRandomPath(pathname)) {
+        int rfd = makeRandomFd();
+        if (rfd >= 0) return rfd;
+    }
     std::string redir = redirectPath(pathname);
     const char *target = redir.empty() ? pathname : redir.c_str();
     if (orig_openat_2) return orig_openat_2(dirfd, target, flags);
@@ -152,6 +207,10 @@ static int hook_openat_2(int dirfd, const char *pathname, int flags) {
 }
 
 static int hook_open(const char *pathname, int flags, ...) {
+    if (isRandomPath(pathname)) {
+        int rfd = makeRandomFd();
+        if (rfd >= 0) return rfd;
+    }
     mode_t mode = 0;
     if (flags & (O_CREAT | O_TMPFILE)) {
         va_list ap;
@@ -170,6 +229,10 @@ static int hook_open(const char *pathname, int flags, ...) {
 }
 
 static int hook_open_2(const char *pathname, int flags) {
+    if (isRandomPath(pathname)) {
+        int rfd = makeRandomFd();
+        if (rfd >= 0) return rfd;
+    }
     std::string redir = redirectPath(pathname);
     const char *target = redir.empty() ? pathname : redir.c_str();
     if (orig_open_2) return orig_open_2(target, flags);
@@ -258,6 +321,14 @@ static int hook_renameat(int olddirfd, const char *oldpath, int newdirfd, const 
 }
 
 static FILE *hook_fopen(const char *pathname, const char *mode) {
+    if (isRandomPath(pathname)) {
+        int rfd = makeRandomFd();
+        if (rfd >= 0) {
+            FILE *f = fdopen(rfd, "rb");
+            if (f) return f;
+            close(rfd);
+        }
+    }
     std::string redir = redirectPath(pathname);
     const char *target = redir.empty() ? pathname : redir.c_str();
     if (orig_fopen) return orig_fopen(target, mode);
@@ -880,6 +951,8 @@ Java_com_featurestic_mundo_core_MundoNative_nativeInstallVfsHooks(JNIEnv *, jcla
 extern "C" JNIEXPORT jboolean JNICALL
 Java_com_featurestic_mundo_core_MundoNative_nativeLoadMemfdSo(
         JNIEnv *env, jclass, jbyteArray soBytes, jstring soname) {
+    const long long tStart = nowMs();
+    LOGI("memfd plugin load begin");
     if (!soBytes) return JNI_FALSE;
     jsize len = env->GetArrayLength(soBytes);
     if (len <= 0) return JNI_FALSE;
@@ -940,7 +1013,7 @@ Java_com_featurestic_mundo_core_MundoNative_nativeLoadMemfdSo(
             if (dlopen(path, RTLD_LAZY | RTLD_LOCAL) != nullptr) ++ctx->loaded;
             return 0;
         }, &preload);
-        LOGI("Preloaded %d mapped game libs before plugin", preload.loaded);
+        LOGI("Preloaded %d mapped game libs before plugin (%lld ms)", preload.loaded, nowMs() - tStart);
     }
 
     lseek(fd, 0, SEEK_SET);
@@ -962,7 +1035,7 @@ Java_com_featurestic_mundo_core_MundoNative_nativeLoadMemfdSo(
         LOGE("dlopen memfd failed: %s", dlerror());
         return JNI_FALSE;
     }
-    LOGI("Loaded RAM-only .so via memfd: %s", name.c_str());
+    LOGI("Loaded RAM-only .so via memfd: %s (%lld ms total)", name.c_str(), nowMs() - tStart);
     return JNI_TRUE;
 }
 
