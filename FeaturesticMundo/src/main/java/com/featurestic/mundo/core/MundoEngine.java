@@ -96,10 +96,9 @@ public final class MundoEngine {
         }
     }
 
+    /** No-op: alternate panel endpoints are not supported. Only KeyAuth's panel is used. */
     public static void setRemoteServerUrl(String url) {
-        if (url != null && !url.trim().isEmpty()) {
-            sRemoteServerUrl = url.trim();
-        }
+        sRemoteServerUrl = "";
     }
 
     public static String getRemoteServerUrl() {
@@ -115,6 +114,12 @@ public final class MundoEngine {
         sActivationMsg = message != null ? message : "";
         sPluginUrl = pluginUrl != null ? pluginUrl.trim() : "";
         sSocu64Url = socUrl != null ? socUrl.trim() : "";
+    }
+
+    /** Panel (KeyAuth) result only — keeps Shield-supplied plugin URLs intact. */
+    public static void setPanelActivation(boolean ok, String message) {
+        sActivated = ok;
+        sActivationMsg = message != null ? message : "";
     }
 
     public static boolean isActivated() {

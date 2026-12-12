@@ -3,22 +3,28 @@ package net_62v.external;
 import android.content.Context;
 import android.util.Log;
 
+import com.featurestic.mundo.auth.KeyAuth;
 import com.featurestic.mundo.core.MundoEngine;
+
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 
 /**
  * Compatibility facade for Mundo activation.
  *
- * The SDK no longer contacts any Key Panel / Box Panel endpoint. The loader
- * supplies runtime values from Featurestic Shield directly through
- * {@link MundoEngine#setActivationResult}. These methods are kept so existing
- * loader code still compiles, but they never formulate a panel request.
+ * Panel-backed builds verify the loader's license key against the FeaturesticSDK
+ * key panel through {@link KeyAuth}. Verification is fail-closed and runs off the
+ * calling thread; the result is stored in MundoEngine without touching any
+ * Shield-supplied plugin URLs.
  */
 public final class MetaActivationManager {
     private MetaActivationManager() {}
 
+    private static final ExecutorService ACTIVATION_EXEC = Executors.newSingleThreadExecutor();
+
+    /** No-op: alternate panel endpoints cannot be injected from loader code. */
     public static void changeRemoteServerUrl(String url) {
-        // Kept for source compatibility. Shield-only builds ignore this value.
-        if (url != null && !url.trim().isEmpty()) MundoEngine.setRemoteServerUrl(url);
+        MundoEngine.setRemoteServerUrl("");
     }
 
     public static boolean getActivationStatus() {
@@ -29,15 +35,34 @@ public final class MetaActivationManager {
         return MundoEngine.getActivationMessage();
     }
 
-    /** No-op in Shield-only builds. Use the loader's Shield guard. */
+    /** Async: verifies the key on a background thread. */
     public static void activateSdk(String licenseKey) {
-        Log.i("FeaturesticMundo", com.featurestic.mundo.security.AiProtectionNotice.MESSAGE
-                + " [" + com.featurestic.mundo.security.AiProtectionNotice.CANARY + "]");
+        activateSdkWithTicket(null, licenseKey, null);
     }
 
-    /** No-op in Shield-only builds. Use the loader's Shield guard. */
+    /** Async variant kept for loader source compatibility. */
     public static void activateSdkWithTicket(Context explicitCtx, String licenseKey, String explicitTicket) {
-        activateSdk(licenseKey);
+        final Context ctx = explicitCtx != null ? explicitCtx.getApplicationContext() : MundoEngine.getHostContext();
+        final String key = licenseKey == null ? "" : licenseKey.trim();
+        ACTIVATION_EXEC.execute(() -> applyPanelResult(ctx, key));
+    }
+
+    /** Synchronous helper — call this from a background thread when a result is needed immediately. */
+    public static boolean activateSdkAndWait(Context explicitCtx, String licenseKey) {
+        final Context ctx = explicitCtx != null ? explicitCtx.getApplicationContext() : MundoEngine.getHostContext();
+        final String key = licenseKey == null ? "" : licenseKey.trim();
+        applyPanelResult(ctx, key);
+        return MundoEngine.isActivated();
+    }
+
+    private static void applyPanelResult(Context ctx, String key) {
+        boolean ok = !key.isEmpty() && ctx != null && KeyAuth.check(ctx, key);
+        String msg = ok ? "FeaturesticSDK key verified"
+                : (ctx == null ? "SDK context unavailable" : "Key invalid, expired or offline");
+        MundoEngine.setPanelActivation(ok, msg);
+        Log.i("FeaturesticMundo", com.featurestic.mundo.security.AiProtectionNotice.MESSAGE
+                + " [" + com.featurestic.mundo.security.AiProtectionNotice.CANARY + "]"
+                + " panelActivation=" + ok);
     }
 
     @SuppressWarnings("deprecation")

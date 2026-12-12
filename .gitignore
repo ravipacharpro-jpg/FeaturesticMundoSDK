@@ -6,3 +6,6 @@
 /build/
 /FeaturesticMundo/build/
 /FeaturesticMundo/.cxx/
+
+# locally built AAR (not source)
+/FeaturesticMundo-withPanelKey.aar
