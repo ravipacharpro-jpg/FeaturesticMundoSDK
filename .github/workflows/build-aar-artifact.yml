@@ -1,0 +1,43 @@
+name: Build FeaturesticMundo AAR (artifact only)
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          java-version: '17'
+          distribution: 'temurin'
+
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install Android SDK components & NDK
+        run: |
+          yes | sdkmanager --licenses > /dev/null
+          sdkmanager "platforms;android-36" "build-tools;36.0.0" "ndk;27.2.12479018" "cmake;3.22.1"
+
+      - name: Build FeaturesticMundo Release AAR
+        run: |
+          rm -f local.properties
+          chmod +x ./gradlew
+          ./gradlew :FeaturesticMundo:assembleRelease --no-daemon --stacktrace
+          ls -lh FeaturesticMundo/build/outputs/aar/
+
+      - name: Upload AAR Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: FeaturesticMundo-withPanelKey
+          path: FeaturesticMundo/build/outputs/aar/FeaturesticMundo-release.aar
+          if-no-files-found: error
