@@ -7,8 +7,9 @@ android {
     compileSdk 36
 
     defaultConfig {
+        // Android 10 (API 29) through Android 16+ (API 36 and forward-safe).
         minSdk 24
-        targetSdk 33
+        targetSdk 36
         ndkVersion '27.2.12479018'
 
         consumerProguardFiles 'proguard-rules.pro'
@@ -27,7 +28,7 @@ android {
 
     buildTypes {
         release {
-            minifyEnabled false
+            minifyEnabled true
             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
         }
     }

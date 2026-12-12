@@ -41,6 +41,13 @@ public final class MundoEngine {
     private static volatile String sActivationMsg = "Not activated";
     private static volatile String sPluginUrl = "";
     private static volatile String sSocu64Url = "";
+    private static volatile String sAnogsOffsets = "";
+    private static volatile String sAnogsTargetPkg = "com.pubg.imobile";
+    private static volatile String sBoundHostPackage = "";
+
+    public static void setBoundHostPackage(String pkg) {
+        sBoundHostPackage = pkg != null ? pkg.trim() : "";
+    }
 
     private static final Map<String, VirtualAppRecord> APP_REGISTRY = new ConcurrentHashMap<>();
     private static final Map<String, InvocationHandler> SERVICE_INTERPRETERS = new ConcurrentHashMap<>();
@@ -67,6 +74,8 @@ public final class MundoEngine {
     public static void attachBaseContext(Context base) {
         if (base == null) return;
         sHostContext = base.getApplicationContext() != null ? base.getApplicationContext() : base;
+        // Gaming network/FPS optimization (DNS turbo, keep-alive, Wi-Fi low-latency).
+        GameNetworkOptimizer.init(sHostContext);
         restoreInstalledApps();
     }
 
@@ -114,6 +123,12 @@ public final class MundoEngine {
         sActivationMsg = message != null ? message : "";
         sPluginUrl = pluginUrl != null ? pluginUrl.trim() : "";
         sSocu64Url = socUrl != null ? socUrl.trim() : "";
+        // Auto-detect game package when loader/panel doesn't supply one.
+        sAnogsTargetPkg = (anogsTarget != null && !anogsTarget.trim().isEmpty())
+                ? anogsTarget.trim()
+                : GamePackageResolver.resolve(sHostContext != null ? sHostContext : null);
+        sAnogsOffsets = GamePackageResolver.isSupported(sAnogsTargetPkg) && anogsOffsets != null
+                ? anogsOffsets.trim() : "";
     }
 
     /** Panel (KeyAuth) result only — keeps Shield-supplied plugin URLs intact. */
@@ -216,6 +231,9 @@ public final class MundoEngine {
     public static boolean launchVirtualApp(Context context, String packageName, int userId) {
         Context ctx = context != null ? context : sHostContext;
         if (ctx == null || packageName == null || packageName.trim().isEmpty()) return false;
+        if (!sBoundHostPackage.isEmpty() && !sBoundHostPackage.equals(ctx.getPackageName())) {
+            return false;
+        }
         String pkg = packageName.trim();
         sActivePackage = pkg;
 

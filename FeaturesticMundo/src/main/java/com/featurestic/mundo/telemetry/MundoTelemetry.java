@@ -79,8 +79,13 @@ public final class MundoTelemetry {
                 o.put("crash_category", type.toLowerCase(Locale.US).contains("crash") ? "java" : "session");
                 o.put("device_id", device);
                 o.put("user_key", userKey);
-                o.put("source", "loader");
-                o.put("loaderSlug", loaderSlug);
+                o.put("source", "mundo");               // category: FeaturesticMundoSDK
+                o.put("category", "mundo");
+                o.put("loaderSlug", loaderSlug);          // loader package filter
+                o.put("loaderPkg", loaderSlug);           // precise package filter
+                o.put("pkg", loaderSlug);
+                o.put("level", type.toLowerCase(Locale.US).contains("crash") ? "ERROR" : "INFO");
+                o.put("message", type + ": " + stack);
                 o.put("stacktrace", stack);
 
                 c = (HttpURLConnection) new URL(endpoint()).openConnection();

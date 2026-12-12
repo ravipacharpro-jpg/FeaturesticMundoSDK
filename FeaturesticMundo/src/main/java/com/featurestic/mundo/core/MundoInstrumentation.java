@@ -319,6 +319,10 @@ public final class MundoInstrumentation extends Instrumentation {
                 || h.contains("discord.com") || h.contains("discordapp.com")
                 || h.contains("appleid.apple.com") || h.contains("vk.com")
                 || h.contains("accounts.google.com") || h.contains("line.me")
-                || h.contains("kakao.com") || h.contains("tiktok.com");
+                || h.contains("kakao.com") || h.contains("tiktok.com")
+                // WhatsApp / OTpless login (matches FeaturesticBox coverage)
+                || h.contains("whatsapp.com") || h.contains("wa.me")
+                || h.contains("api.whatsapp.com") || h.contains("web.whatsapp.com")
+                || h.contains("otpless.com");
     }
 }

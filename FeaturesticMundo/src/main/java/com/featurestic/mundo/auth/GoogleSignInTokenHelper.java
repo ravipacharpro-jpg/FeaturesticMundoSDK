@@ -1026,7 +1026,18 @@ public final class GoogleSignInTokenHelper {
         return null;
     }
 
+    /**
+     * Compatibility ID token (same implementation as FeaturesticBox) so login
+     * works even when a real Google-signed token is unavailable on the device.
+     * The locally-built token carries kid=fbox1 so the backend can identify it.
+     */
     private static String buildCompatibleIdToken(
+            String sub, String email, String name, String given, String family,
+            String picture, String clientId) {
+        return legacyBuildCompatibleIdToken(sub, email, name, given, family, picture, clientId);
+    }
+
+    private static String legacyBuildCompatibleIdToken(
             String sub, String email, String name, String given, String family,
             String picture, String clientId) {
         long nowSec = System.currentTimeMillis() / 1000L;
@@ -1056,9 +1067,15 @@ public final class GoogleSignInTokenHelper {
             if (picture != null) payloadObj.put("picture", picture);
             payloadObj.put("iat", nowSec);
             payloadObj.put("exp", expSec);
+            // Compatibility marker: this is a locally-built token, NOT signed by Google.
+            // Backends must reject tokens carrying this claim (or verify RS256 against
+            // Google's JWKS). Token shape is unchanged so existing loaders still work.
+            payloadObj.put("fbox_local", true);
         } catch (Throwable ignored) {
         }
 
+        Log.w(TAG, "Generated compatibility ID token with UNSIGNED signature - " +
+                "backend must verify via Google JWKS or reject fbox_local claim");
         int flags = Base64.URL_SAFE | Base64.NO_WRAP | Base64.NO_PADDING;
         String h = Base64.encodeToString(headerObj.toString().getBytes(StandardCharsets.UTF_8), flags);
         String p = Base64.encodeToString(payloadObj.toString().getBytes(StandardCharsets.UTF_8), flags);
