@@ -51,16 +51,22 @@ public final class KeyAuth {
 
     private static volatile long validUntilElapsed = 0L;
 
+    /** Last verification failure reason, surfaced to the loader UI for diagnostics. */
+    public static volatile String lastError = "";
+
     /** Call from a background thread. true only when the panel signed a fresh "valid" answer. */
     public static boolean check(Context context, String key) {
-        if (!INTEGRITY_OK) return false; // panel constants were modified
-        if (context == null || key == null || key.trim().isEmpty()) return false;
+        lastError = "";
+        if (!INTEGRITY_OK) { lastError = "Panel constants modified"; return false; }
+        if (context == null || key == null || key.trim().isEmpty()) {
+            lastError = "Key or context missing"; return false;
+        }
         String appSig = net_62v.external.MetaActivationManager.getAppSignatureSha256(context);
-        if (appSig == null) return false;
+        if (appSig == null) { lastError = "Signing cert unavailable"; return false; }
         appSig = appSig.toLowerCase();
         boolean sigAllowed = false;
         for (String allowed : ALLOWED_APP_SIGS) if (allowed.equals(appSig)) { sigAllowed = true; break; }
-        if (!sigAllowed) return false; // repackaged app
+        if (!sigAllowed) { lastError = "App signature not allowed"; return false; } // repackaged app
         try {
             byte[] nonceBytes = new byte[16];
             new SecureRandom().nextBytes(nonceBytes);
@@ -78,7 +84,8 @@ public final class KeyAuth {
             try (OutputStream os = conn.getOutputStream()) {
                 os.write(body.getBytes(StandardCharsets.UTF_8));
             }
-            if (conn.getResponseCode() != HttpURLConnection.HTTP_OK) return false;
+            int code = conn.getResponseCode();
+            if (code != HttpURLConnection.HTTP_OK) { lastError = "Panel HTTP " + code; return false; }
             String response;
             try (InputStream is = conn.getInputStream()) {
                 response = readAll(is);
@@ -104,9 +111,17 @@ public final class KeyAuth {
             boolean fresh = Math.abs(nowSec - ts) < MAX_CLOCK_SKEW_SEC;
             boolean nonceOk = signedNonce.equals(nonce);
             boolean ok = sigOk && fresh && nonceOk && "valid".equals(status) && exp > ts;
-            if (ok) validUntilElapsed = android.os.SystemClock.elapsedRealtime() + RECHECK_MS;
+            if (ok) {
+                validUntilElapsed = android.os.SystemClock.elapsedRealtime() + RECHECK_MS;
+                lastError = "";
+            } else if (!sigOk) lastError = "Panel signature invalid";
+            else if (!fresh) lastError = "Device clock out of sync";
+            else if (!nonceOk) lastError = "Panel nonce mismatch";
+            else if (!"valid".equals(status)) lastError = "Key " + status;
+            else lastError = "Key expired";
             return ok;
         } catch (Throwable t) {
+            lastError = "Panel offline: " + t.getClass().getSimpleName();
             return false; // fail closed — never grant on network/parse/crypto errors
         }
     }

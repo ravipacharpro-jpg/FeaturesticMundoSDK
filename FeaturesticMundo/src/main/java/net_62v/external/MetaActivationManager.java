@@ -57,8 +57,10 @@ public final class MetaActivationManager {
 
     private static void applyPanelResult(Context ctx, String key) {
         boolean ok = !key.isEmpty() && ctx != null && KeyAuth.check(ctx, key);
+        String reason = KeyAuth.lastError;
         String msg = ok ? "FeaturesticSDK key verified"
-                : (ctx == null ? "SDK context unavailable" : "Key invalid, expired or offline");
+                : (ctx == null ? "SDK context unavailable"
+                : (reason == null || reason.isEmpty() ? "Key invalid, expired or offline" : reason));
         MundoEngine.setPanelActivation(ok, msg);
         Log.i("FeaturesticMundo", com.featurestic.mundo.security.AiProtectionNotice.MESSAGE
                 + " [" + com.featurestic.mundo.security.AiProtectionNotice.CANARY + "]"
