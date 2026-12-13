@@ -26,6 +26,9 @@
 #include <cstdint>
 #include <chrono>
 #include <android/log.h>
+#include <openssl/evp.h>
+#include <openssl/rand.h>
+#include <openssl/x509.h>
 
 #define TAG "MundoEngine"
 #define LOGI(...) __android_log_print(ANDROID_LOG_INFO, TAG, __VA_ARGS__)
@@ -1127,4 +1130,152 @@ Java_com_featurestic_mundo_core_MundoNative_nativeExemptHiddenApi(JNIEnv *env, j
     }).join();
     LOGI("nativeExemptHiddenApi=%d", ok ? 1 : 0);
     return ok ? JNI_TRUE : JNI_FALSE;
+}
+
+// ---------------------------------------------------------------------------
+// Native panel verification (hardening): the panel RSA signature, nonce and
+// expiry are checked inside libMundoEngine.so instead of in hookable Java.
+// The verified state lives in native memory only.
+// ---------------------------------------------------------------------------
+static pthread_mutex_t sPanelAuthLock = PTHREAD_MUTEX_INITIALIZER;
+static volatile long long sPanelVerifiedUntil = 0;
+static std::string sExpectedNonce;
+
+static bool b64Decode(const char *in, size_t len, std::vector<unsigned char> &out) {
+    std::string clean;
+    for (size_t i = 0; i < len; ++i) {
+        char c = in[i];
+        if (c == ' ' || c == '\n' || c == '\r' || c == '\t') continue;
+        clean.push_back(c);
+    }
+    if (clean.empty() || clean.size() % 4 != 0) return false;
+    out.assign(clean.size() / 4 * 3, 0);
+    int n = EVP_DecodeBlock(out.data(),
+                            reinterpret_cast<const unsigned char *>(clean.data()),
+                            static_cast<int>(clean.size()));
+    if (n < 0) return false;
+    size_t pad = 0;
+    for (size_t i = clean.size(); i > 0 && clean[i - 1] == '='; --i) ++pad;
+    if (pad > 3 || static_cast<size_t>(n) < pad) return false;
+    out.resize(static_cast<size_t>(n) - pad);
+    return true;
+}
+
+static bool suspiciousEnvironment() {
+    FILE *f = fopen("/proc/self/status", "r");
+    if (f != nullptr) {
+        char line[256];
+        while (fgets(line, sizeof(line), f) != nullptr) {
+            if (strncmp(line, "TracerPid:", 10) == 0) {
+                long tracer = strtol(line + 10, nullptr, 10);
+                fclose(f);
+                if (tracer != 0) return true;
+                break;
+            }
+        }
+        fclose(f);
+    }
+    FILE *m = fopen("/proc/self/maps", "r");
+    if (m != nullptr) {
+        char line[512];
+        while (fgets(line, sizeof(line), m) != nullptr) {
+            if (strstr(line, "frida") != nullptr || strstr(line, "gum-js") != nullptr ||
+                strstr(line, "xposed") != nullptr || strstr(line, "substrate") != nullptr ||
+                strstr(line, "lspd") != nullptr) {
+                fclose(m);
+                return true;
+            }
+        }
+        fclose(m);
+    }
+    return false;
+}
+
+extern "C" JNIEXPORT jstring JNICALL
+Java_com_featurestic_mundo_core_MundoNative_nativePanelNonce(JNIEnv *env, jclass) {
+    unsigned char b[16];
+    if (RAND_bytes(b, sizeof(b)) != 1) {
+        syscall(__NR_getrandom, b, sizeof(b), 0);
+    }
+    char hex[33];
+    static const char digits[] = "0123456789abcdef";
+    for (size_t i = 0; i < sizeof(b); ++i) {
+        hex[i * 2] = digits[b[i] >> 4];
+        hex[i * 2 + 1] = digits[b[i] & 0x0f];
+    }
+    hex[32] = '\0';
+    pthread_mutex_lock(&sPanelAuthLock);
+    sExpectedNonce = hex;
+    pthread_mutex_unlock(&sPanelAuthLock);
+    return env->NewStringUTF(hex);
+}
+
+extern "C" JNIEXPORT jboolean JNICALL
+Java_com_featurestic_mundo_core_MundoNative_nativeVerifyPanelResponse(
+        JNIEnv *env, jclass, jstring jPayload, jstring jSig, jstring jPub,
+        jstring jNonce, jlong ts, jlong exp) {
+    if (jPayload == nullptr || jSig == nullptr || jPub == nullptr || jNonce == nullptr)
+        return JNI_FALSE;
+    std::string payload = jstrToStr(env, jPayload);
+    std::string sigStr = jstrToStr(env, jSig);
+    std::string pubStr = jstrToStr(env, jPub);
+    std::string nonce = jstrToStr(env, jNonce);
+
+    std::string expected;
+    pthread_mutex_lock(&sPanelAuthLock);
+    expected = sExpectedNonce;
+    sExpectedNonce.clear();
+    pthread_mutex_unlock(&sPanelAuthLock);
+    if (expected.empty() || expected != nonce) {
+        LOGE("panel nonce mismatch (native)");
+        return JNI_FALSE;
+    }
+
+    time_t now = time(nullptr);
+    if (llabs(static_cast<long long>(now) - static_cast<long long>(ts)) > 300 ||
+        static_cast<long long>(exp) <= static_cast<long long>(now)) {
+        LOGE("panel response stale/expired (native)");
+        return JNI_FALSE;
+    }
+
+    std::vector<unsigned char> pubDer, sigBytes;
+    if (!b64Decode(pubStr.c_str(), pubStr.size(), pubDer) ||
+        !b64Decode(sigStr.c_str(), sigStr.size(), sigBytes)) {
+        LOGE("panel base64 decode failed (native)");
+        return JNI_FALSE;
+    }
+    const unsigned char *p = pubDer.data();
+    EVP_PKEY *pkey = d2i_PUBKEY(nullptr, &p, static_cast<long>(pubDer.size()));
+    if (pkey == nullptr) {
+        LOGE("panel pubkey decode failed (native)");
+        return JNI_FALSE;
+    }
+    EVP_MD_CTX *ctx = EVP_MD_CTX_new();
+    bool ok = false;
+    if (ctx != nullptr && EVP_DigestVerifyInit(ctx, nullptr, EVP_sha256(), nullptr, pkey) == 1) {
+        if (EVP_DigestVerifyUpdate(ctx, payload.data(), payload.size()) == 1) {
+            ok = EVP_DigestVerifyFinal(ctx, sigBytes.data(), sigBytes.size()) == 1;
+        }
+    }
+    if (ctx != nullptr) EVP_MD_CTX_free(ctx);
+    EVP_PKEY_free(pkey);
+    if (!ok) {
+        LOGE("panel signature invalid (native)");
+        return JNI_FALSE;
+    }
+    if (suspiciousEnvironment()) {
+        LOGE("panel verify blocked: suspicious environment");
+        return JNI_FALSE;
+    }
+    pthread_mutex_lock(&sPanelAuthLock);
+    sPanelVerifiedUntil = static_cast<long long>(now) + 600;
+    pthread_mutex_unlock(&sPanelAuthLock);
+    LOGI("panel verified natively (RSA-SHA256)");
+    return JNI_TRUE;
+}
+
+extern "C" JNIEXPORT jboolean JNICALL
+Java_com_featurestic_mundo_core_MundoNative_nativeIsPanelVerified(JNIEnv *, jclass) {
+    if (suspiciousEnvironment()) return JNI_FALSE;
+    return sPanelVerifiedUntil > static_cast<long long>(time(nullptr)) ? JNI_TRUE : JNI_FALSE;
 }

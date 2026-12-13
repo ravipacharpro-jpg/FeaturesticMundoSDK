@@ -42,4 +42,11 @@ public final class MundoNative {
     public static native boolean nativeIsStreamproofEnabled();
     public static native String nativeGetEngineVersion();
     public static native boolean nativeExemptHiddenApi();
+
+    /** Native panel hardening: nonce minted in native, response verified in native. */
+    public static native String nativePanelNonce();
+    public static native boolean nativeVerifyPanelResponse(
+            String payload, String sigB64, String pubB64, String nonce,
+            long ts, long exp);
+    public static native boolean nativeIsPanelVerified();
 }

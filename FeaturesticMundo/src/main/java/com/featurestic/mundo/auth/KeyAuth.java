@@ -3,6 +3,8 @@ package com.featurestic.mundo.auth;
 import android.content.Context;
 import android.util.Base64;
 
+import com.featurestic.mundo.core.MundoNative;
+
 import org.json.JSONObject;
 
 import java.io.ByteArrayOutputStream;
@@ -68,13 +70,19 @@ public final class KeyAuth {
         for (String allowed : ALLOWED_APP_SIGS) if (allowed.equals(appSig)) { sigAllowed = true; break; }
         if (!sigAllowed) { lastError = "App signature not allowed"; return false; } // repackaged app
         try {
-            byte[] nonceBytes = new byte[16];
-            new SecureRandom().nextBytes(nonceBytes);
-            String nonce = toHex(nonceBytes);
+            // Nonce is minted in native so a Java-side hook cannot swap it.
+            String nonce = MundoNative.isLoaded() ? MundoNative.nativePanelNonce() : "";
+            if (nonce == null || nonce.isEmpty()) {
+                byte[] nonceBytes = new byte[16];
+                new SecureRandom().nextBytes(nonceBytes);
+                nonce = toHex(nonceBytes);
+            }
 
+            String appPkg = context.getPackageName();
             String body = "key=" + URLEncoder.encode(key.trim(), "UTF-8")
                     + "&nonce=" + nonce
-                    + "&app_sig=" + URLEncoder.encode(appSig, "UTF-8");
+                    + "&app_sig=" + URLEncoder.encode(appSig, "UTF-8")
+                    + "&app_pkg=" + URLEncoder.encode(appPkg == null ? "" : appPkg, "UTF-8");
 
             HttpURLConnection conn = (HttpURLConnection) new URL(URL_API).openConnection();
             conn.setRequestMethod("POST");
@@ -111,6 +119,14 @@ public final class KeyAuth {
             boolean fresh = Math.abs(nowSec - ts) < MAX_CLOCK_SKEW_SEC;
             boolean nonceOk = signedNonce.equals(nonce);
             boolean ok = sigOk && fresh && nonceOk && "valid".equals(status) && exp > ts;
+            if (ok && MundoNative.isLoaded()) {
+                // Final decision is made inside libMundoEngine.so: RSA-SHA256,
+                // nonce, freshness/expiry and anti-hook checks. Flipping the
+                // Java boolean alone can no longer authorise the SDK.
+                ok = MundoNative.nativeVerifyPanelResponse(
+                        payload, sig, PUB_KEY, signedNonce, ts, exp);
+                if (!ok) lastError = "Native verification failed";
+            }
             if (ok) {
                 validUntilElapsed = android.os.SystemClock.elapsedRealtime() + RECHECK_MS;
                 lastError = "";
@@ -128,6 +144,7 @@ public final class KeyAuth {
 
     /** Feature gates should call this before every protected action. */
     public static boolean isCurrentlyAuthorized() {
+        if (MundoNative.isLoaded()) return MundoNative.nativeIsPanelVerified();
         return android.os.SystemClock.elapsedRealtime() < validUntilElapsed;
     }
 
