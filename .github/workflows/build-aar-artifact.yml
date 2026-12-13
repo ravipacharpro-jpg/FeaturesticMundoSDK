@@ -37,7 +37,7 @@ jobs:
         run: |
           rm -f local.properties
           chmod +x ./gradlew
-          ./gradlew :FeaturesticMundo:assembleRelease --no-daemon --stacktrace
+          ./gradlew :FeaturesticMundo:clean :FeaturesticMundo:assembleRelease --no-daemon --stacktrace
           ls -lh FeaturesticMundo/build/outputs/aar/
 
       - name: Publish AAR as release asset
