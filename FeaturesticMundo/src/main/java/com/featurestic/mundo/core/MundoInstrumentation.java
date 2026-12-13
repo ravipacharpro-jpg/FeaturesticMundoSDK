@@ -240,7 +240,24 @@ public final class MundoInstrumentation extends Instrumentation {
             if (intent != null && !intent.hasExtra(MundoBinderProxy.EXTRA_REAL_INTENT)) {
                 ComponentName cn = intent.getComponent();
                 String intentPkg = cn != null ? cn.getPackageName() : intent.getPackage();
-                if (targetPkg != null && targetPkg.equals(intentPkg)) {
+                // Google sign-in must be checked BEFORE the virtual-target wrap:
+                // SignInHubActivity is a gms class registered under the guest package.
+                if (isGoogleSignInIntent(intent, intentPkg, cn)) {
+                    GoogleSignInTokenHelper.prepareOutboundSignInIntent(intent, targetPkg, hostPkg);
+                    Intent gAuth = new Intent();
+                    gAuth.setClassName(hostPkg, "com.featurestic.mundo.manifest.MundoGoogleAuthActivity");
+                    gAuth.putExtra("mundo_google_target_pkg", targetPkg);
+                    String clientId = GoogleSignInTokenHelper.getLastServerClientId();
+                    if (clientId != null && !clientId.isEmpty()) {
+                        gAuth.putExtra("mundo_google_server_client_id", clientId);
+                    }
+                    String scopes = GoogleSignInTokenHelper.getLastRequestedScopesString();
+                    if (scopes != null && !scopes.isEmpty()) {
+                        gAuth.putExtra("mundo_google_scopes", scopes);
+                    }
+                    dispatchIntent = gAuth;
+                    Log.i("MundoInst", "execStartActivity routed Google Sign-In to MundoGoogleAuthActivity");
+                } else if (targetPkg != null && targetPkg.equals(intentPkg)) {
                     int slot = Math.abs(targetPkg.hashCode()) % 8;
                     Intent wrapped = new Intent();
                     wrapped.setClassName(hostPkg,
@@ -261,21 +278,6 @@ public final class MundoInstrumentation extends Instrumentation {
                         dispatchIntent = web;
                         Log.i("MundoInst", "execStartActivity routed OAuth URL to MundoOAuthWebActivity: " + host);
                     }
-                } else if (isGoogleSignInIntent(intent, intentPkg, cn)) {
-                    GoogleSignInTokenHelper.prepareOutboundSignInIntent(intent, targetPkg, hostPkg);
-                    Intent gAuth = new Intent();
-                    gAuth.setClassName(hostPkg, "com.featurestic.mundo.manifest.MundoGoogleAuthActivity");
-                    gAuth.putExtra("mundo_google_target_pkg", targetPkg);
-                    String clientId = GoogleSignInTokenHelper.getLastServerClientId();
-                    if (clientId != null && !clientId.isEmpty()) {
-                        gAuth.putExtra("mundo_google_server_client_id", clientId);
-                    }
-                    String scopes = GoogleSignInTokenHelper.getLastRequestedScopesString();
-                    if (scopes != null && !scopes.isEmpty()) {
-                        gAuth.putExtra("mundo_google_scopes", scopes);
-                    }
-                    dispatchIntent = gAuth;
-                    Log.i("MundoInst", "execStartActivity routed Google Sign-In to MundoGoogleAuthActivity");
                 }
             }
         } catch (Throwable t) {
