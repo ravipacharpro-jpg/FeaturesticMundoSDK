@@ -296,16 +296,23 @@ public final class MundoInstrumentation extends Instrumentation {
 
     private static boolean isGoogleSignInIntent(Intent intent, String intentPkg, ComponentName cn) {
         if (intent == null) return false;
+        if (cn == null) cn = intent.getComponent();
         String action = intent.getAction();
         if (action != null && (action.startsWith("com.google.android.gms.auth.")
+                || action.toLowerCase().contains("signin")
                 || "com.google.android.gms.common.account.CHOOSE_ACCOUNT".equals(action))) {
             return true;
         }
-        if ("com.google.android.gms".equals(intentPkg) && cn != null) {
-            String cls = cn.getClassName();
-            if (cls.contains("SignIn") || cls.contains("Auth")) {
-                return true;
-            }
+        // Some Google Sign-In clients start SignInHubActivity without the gms
+        // package/action used above — match the component name directly.
+        String cls = cn != null && cn.getClassName() != null ? cn.getClassName() : "";
+        if (cls.contains("SignInHubActivity") || cls.contains("SignInChimeraActivity")
+                || cls.contains("GoogleSignIn") || cls.contains(".auth.api.signin")) {
+            return true;
+        }
+        if (("com.google.android.gms".equals(intentPkg) || cls.startsWith("com.google.android.gms.auth"))
+                && (cls.contains("SignIn") || cls.contains("Auth"))) {
+            return true;
         }
         return false;
     }
