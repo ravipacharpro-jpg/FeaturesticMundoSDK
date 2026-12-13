@@ -804,6 +804,23 @@ static int mundoAnogsCrashFixCallback(struct dl_phdr_info *info, size_t, void *)
     static constexpr uint32_t kArm64BrX8Insn = 0xD61F0100U;
     std::vector<uintptr_t> offsets;
 
+    // Signature-based discovery of the known libanogs crash-trap functions.
+    // These are byte patterns (not caller-supplied offsets): the SDK scans the
+    // live image and patches the matched function starts itself.
+    // Signatures are from the BGMI 4.7.0 libanogs build
+    // a2800cfd55080c47b952b1cf7614c9980f981cf6; on other builds they simply
+    // do not match and the generic scanner below is still attempted.
+    static const uint8_t kSig1[] = {0xff,0x83,0x01,0xd1,0xfd,0x7b,0x02,0xa9,0xf7,0x1b,0x00,0xf9,0xf6,0x57,0x04,0xa9,0xf4,0x4f,0x05,0xa9,0xfd,0x83,0x00,0x91,0xb7,0x1a,0x00,0xb0,0x69,0x3f,0x98,0x52};
+    static const uint8_t kSig2[] = {0xff,0x03,0x01,0xd1,0xfd,0x7b,0x03,0xa9,0xfd,0xc3,0x00,0x91,0xa0,0x83,0x1f,0xf8,0xa1,0x03,0x1f,0xf8,0xa0,0x83,0x35,0xff,0x8a,0x10,0x35,0xff,0x8a,0x80,0x35,0xff,0x8e,0x00,0xf0,0x0f,0x9e,0x00,0x30,0x8a,0xae,0x10,0xb0,0x0f,0x99,0xbe,0x7f,0xf9,0x97};
+    static const uint8_t kSig3[] = {0xb1,0x9b,0x05,0x94,0x0e,0x00,0x00,0x14,0x68,0xd0,0x9b,0x52,0x68,0x63,0xa8,0x72};
+    static const uint8_t kSig4[] = {0xff,0x43,0x03,0xd1,0xfd,0x7b,0x0c,0xa9,0xfd,0x03,0x03,0x91,0x48,0xd0,0x3b,0xd5,0x08,0x15,0x40,0xf9,0xa8,0x83,0x1f,0xf8,0xe0,0x02,0xf0,0x09,0xe1,0x57,0x00,0xb9};
+    static const uint8_t kSig5[] = {0xff,0x03,0x01,0xd1,0xfd,0x7b,0x03,0xa9,0xfd,0xc3,0x00,0x91,0x28,0x00,0x80,0x52,0x29,0x00,0x80,0x52,0xa0,0x83,0x1f,0xf8};
+    struct TrapSig { const uint8_t *bytes; size_t len; };
+    static const TrapSig kKnownTrapSig[] = {
+        {kSig1, sizeof(kSig1)}, {kSig2, sizeof(kSig2)}, {kSig3, sizeof(kSig3)},
+        {kSig4, sizeof(kSig4)}, {kSig5, sizeof(kSig5)},
+    };
+
     // Discover "MOVZ W8, #0..15 ... BR X8" crash traps in executable PT_LOAD segments.
     if (info->dlpi_phdr != nullptr) {
         for (ElfW(Half) i = 0; i < info->dlpi_phnum; ++i) {
@@ -813,6 +830,20 @@ static int mundoAnogsCrashFixCallback(struct dl_phdr_info *info, size_t, void *)
             uintptr_t segEnd = segStart + ph.p_memsz;
             const uint32_t *insns = reinterpret_cast<const uint32_t *>(segStart);
             size_t count = (segEnd - segStart) / sizeof(uint32_t);
+
+            // Byte-signature pass: find the anti-cheat trap functions in this
+            // exact libanogs build and patch their starts to RET.
+            const uint8_t *bytes = reinterpret_cast<const uint8_t *>(segStart);
+            size_t byteCount = static_cast<size_t>(segEnd - segStart);
+            for (size_t off = 0; off < byteCount; off += 4) {
+                for (const auto &sig : kKnownTrapSig) {
+                    if (off + sig.len <= byteCount && memcmp(bytes + off, sig.bytes, sig.len) == 0) {
+                        addUniqueOffset(offsets, off, 24);
+                        break;
+                    }
+                }
+            }
+
             for (size_t idx = 8; idx + 1 < count; ++idx) {
                 if (insns[idx] != kArm64BrX8Insn) continue;
                 bool hasSmallMovW8 = false;
