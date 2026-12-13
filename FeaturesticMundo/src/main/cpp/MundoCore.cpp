@@ -956,6 +956,10 @@ Java_com_featurestic_mundo_core_MundoNative_nativeLoadMemfdSo(
         JNIEnv *env, jclass, jbyteArray soBytes, jstring soname) {
     const long long tStart = nowMs();
     LOGI("memfd plugin load begin");
+    if (gRequireConfig && gSdkConfig.empty()) {
+        LOGE("plugin load blocked: SDK config not unlocked by panel");
+        return JNI_FALSE;
+    }
     if (!soBytes) return JNI_FALSE;
     jsize len = env->GetArrayLength(soBytes);
     if (len <= 0) return JNI_FALSE;
@@ -1130,6 +1134,27 @@ Java_com_featurestic_mundo_core_MundoNative_nativeExemptHiddenApi(JNIEnv *env, j
     }).join();
     LOGI("nativeExemptHiddenApi=%d", ok ? 1 : 0);
     return ok ? JNI_TRUE : JNI_FALSE;
+}
+
+// v2 SDK config gate. Only set when the panel-unlocked config is validated.
+// Old callers never touch this, so their plugin load path is unchanged.
+static std::string gSdkConfig;
+static bool gRequireConfig = false;
+
+extern "C" JNIEXPORT jboolean JNICALL
+Java_com_featurestic_mundo_core_MundoNative_nativeSetSdkConfig(
+        JNIEnv *env, jclass, jbyteArray cfg) {
+    if (cfg == nullptr) return JNI_FALSE;
+    jsize n = env->GetArrayLength(cfg);
+    if (n < 24 || n > 65536) return JNI_FALSE;
+    std::vector<char> buf(static_cast<size_t>(n));
+    env->GetByteArrayRegion(cfg, 0, n, reinterpret_cast<jbyte *>(buf.data()));
+    std::string s(buf.data(), static_cast<size_t>(n));
+    if (s.compare(0, 15, "MUNDO-CONFIG-V2") != 0) return JNI_FALSE;
+    gSdkConfig = s;
+    gRequireConfig = true;
+    LOGI("SDK config unlocked by panel (%d bytes)", static_cast<int>(n));
+    return JNI_TRUE;
 }
 
 // ---------------------------------------------------------------------------

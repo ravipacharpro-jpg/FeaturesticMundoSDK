@@ -57,6 +57,9 @@ public final class KeyAuth {
     /** Last verification failure reason, surfaced to the loader UI for diagnostics. */
     public static volatile String lastError = "";
 
+    /** Panel public key (base64 DER) for the v2 native gate. */
+    public static String getPublicKey() { return PUB_KEY; }
+
     /** Call from a background thread. true only when the panel signed a fresh "valid" answer. */
     public static boolean check(Context context, String key) {
         lastError = "";

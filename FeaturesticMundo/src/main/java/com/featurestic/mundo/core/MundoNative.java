@@ -49,4 +49,7 @@ public final class MundoNative {
             String payload, String sigB64, String pubB64, String nonce,
             long ts, long exp);
     public static native boolean nativeIsPanelVerified();
+
+    /** v2: unlock native engine with the panel-decrypted config blob. */
+    public static native boolean nativeSetSdkConfig(byte[] config);
 }

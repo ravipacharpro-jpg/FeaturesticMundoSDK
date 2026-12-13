@@ -5,6 +5,8 @@ import android.util.Log;
 
 import com.featurestic.mundo.auth.KeyAuth;
 import com.featurestic.mundo.core.MundoEngine;
+import com.featurestic.mundo.core.MundoNative;
+import com.featurestic.mundo.core.SdkV2Auth;
 
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -56,7 +58,18 @@ public final class MetaActivationManager {
     }
 
     private static void applyPanelResult(Context ctx, String key) {
-        boolean ok = !key.isEmpty() && ctx != null && KeyAuth.check(ctx, key);
+        boolean ok = false;
+        if (!key.isEmpty() && ctx != null && MundoNative.isLoaded()) {
+            // v2: panel unlocks the native config; removing the check kills the SDK.
+            String appSig = net_62v.external.MetaActivationManager.getAppSignatureSha256(ctx).toLowerCase();
+            ok = SdkV2Auth.activate(ctx, key, appSig, ctx.getPackageName());
+            if (!ok) {
+                // Graceful fallback keeps existing customers alive during rollout.
+                ok = KeyAuth.check(ctx, key);
+            }
+        } else {
+            ok = !key.isEmpty() && ctx != null && KeyAuth.check(ctx, key);
+        }
         String reason = KeyAuth.lastError;
         String msg = ok ? "FeaturesticSDK key verified"
                 : (ctx == null ? "SDK context unavailable"
