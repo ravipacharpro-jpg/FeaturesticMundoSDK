@@ -17,9 +17,11 @@ target_include_directories(MundoEngine PRIVATE ${MUNDO_PREBUILT})
 
 find_library(log-lib log)
 find_library(dl-lib dl)
+find_library(z-lib z)
 
 target_link_libraries(MundoEngine
     crypto
+    ${z-lib}
     ${log-lib}
     ${dl-lib}
     "-Wl,--exclude-libs,libcrypto.a"
