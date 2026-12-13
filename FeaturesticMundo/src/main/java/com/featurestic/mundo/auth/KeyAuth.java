@@ -133,6 +133,8 @@ public final class KeyAuth {
             } else if (!sigOk) lastError = "Panel signature invalid";
             else if (!fresh) lastError = "Device clock out of sync";
             else if (!nonceOk) lastError = "Panel nonce mismatch";
+            else if ("package_pending".equals(status) || "package_required".equals(status))
+                lastError = "Package not approved by panel";
             else if (!"valid".equals(status)) lastError = "Key " + status;
             else lastError = "Key expired";
             return ok;
