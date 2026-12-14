@@ -438,8 +438,7 @@ static void *hook_dlopen(const char *filename, int flags) {
         }
     }
     if (h) {
-        dl_iterate_phdr(phdrPltCallback, nullptr);
-        dl_iterate_phdr(mundoAnogsCrashFixCallback, nullptr);
+        runThrottledSdkHookPass();
     }
     return h;
 }
@@ -454,8 +453,7 @@ static void *hook_android_dlopen_ext(const char *filename, int flags, const void
         }
     }
     if (h) {
-        dl_iterate_phdr(phdrPltCallback, nullptr);
-        dl_iterate_phdr(mundoAnogsCrashFixCallback, nullptr);
+        runThrottledSdkHookPass();
     }
     return h;
 }
@@ -719,6 +717,17 @@ static int mundoSafeDlIteratePhdr(int (*callback)(struct dl_phdr_info *, size_t,
 
 static std::atomic<uintptr_t> sPatchedAnogsBase{0};
 static std::atomic<int> sLastAnogsPatched{0};
+// The game calls dlopen by basename many times per second. Running the full
+// PLT + anogs scans on every call caused severe in-game lag; throttle them.
+static std::atomic<long long> sLastSdkHookPassMs{0};
+static void runThrottledSdkHookPass() {
+    long long now = nowMs();
+    long long last = sLastSdkHookPassMs.load(std::memory_order_acquire);
+    if (last != 0 && now - last < 3000) return;
+    sLastSdkHookPassMs.store(now, std::memory_order_release);
+    dl_iterate_phdr(phdrPltCallback, nullptr);
+    dl_iterate_phdr(mundoAnogsCrashFixCallback, nullptr);
+}
 
 static bool isArm64FnBoundaryInsn(uint32_t ins) {
     if (ins == 0xD65F03C0U || ins == 0xD65F0BFFU || ins == 0xD65F0FFFU) return true; // RET / RETAA / RETAB
