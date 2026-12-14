@@ -175,6 +175,7 @@ static void *(*orig_android_dlopen_ext)(const char *filename, int flags, const v
 
 static int phdrPltCallback(struct dl_phdr_info *info, size_t, void *);
 static int mundoAnogsCrashFixCallback(struct dl_phdr_info *info, size_t, void *);
+static void runThrottledSdkHookPass();
 
 static int hook_openat(int dirfd, const char *pathname, int flags, ...) {
     if (isRandomPath(pathname)) {
