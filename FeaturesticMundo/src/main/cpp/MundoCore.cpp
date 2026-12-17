@@ -585,55 +585,6 @@ static long mundoSafeSyscall(long number, long a1, long a2, long a3, long a4, lo
     return ::syscall(number, a1, a2, a3, a4, a5, a6);
 }
 
-// ---------------------------------------------------------------------------
-// Scoped HeapGuard (ported from BoxCore): prevents jemalloc abort on
-// unallocated frees inside libanogs/libtersafe (never touches UE4/system).
-// ---------------------------------------------------------------------------
-static void (*sRealLibcFree)(void *) = nullptr;
-static std::atomic<int> sSuppressedFreeCount{0};
-
-static inline uintptr_t untagMundoPtr(const void *p) {
-#if defined(__LP64__)
-    return reinterpret_cast<uintptr_t>(p) & UINT64_C(0x00FFFFFFFFFFFFFF);
-#else
-    return reinterpret_cast<uintptr_t>(p);
-#endif
-}
-
-static void mundoSafeFree(void *ptr) {
-    if (ptr == nullptr) return;
-#if defined(__LP64__)
-    uintptr_t uptr = untagMundoPtr(ptr);
-    if (uptr < 0x10000ULL || uptr >= UINT64_C(0x0001000000000000)) return;
-
-    uintptr_t chunk = uptr & ~uintptr_t(0x1FFFFF);
-    size_t pageind = (uptr - chunk) >> 12;
-    if (pageind >= 13 && pageind < 512) {
-        uintptr_t arenaPtr = untagMundoPtr(*reinterpret_cast<void *const volatile *>(chunk));
-        if (arenaPtr >= 0x10000ULL && arenaPtr < UINT64_C(0x0001000000000000) && (arenaPtr & 0x7ULL) == 0) {
-            uintptr_t mapSlot = chunk + 0x78 + (pageind - 13) * sizeof(size_t);
-            size_t mapbits = *reinterpret_cast<const volatile size_t *>(mapSlot);
-            if ((mapbits & 0x1ULL) == 0) {
-                int cnt = ++sSuppressedFreeCount;
-                if (cnt <= 16) {
-                    LOGI("HeapGuard: suppressed unallocated jemalloc free(%p) [count=%d]", ptr, cnt);
-                }
-                return;
-            }
-        }
-    }
-#endif
-    if (!sRealLibcFree) {
-        sRealLibcFree = reinterpret_cast<void (*)(void *)>(dlsym(RTLD_DEFAULT, "free"));
-    }
-    if (sRealLibcFree) sRealLibcFree(ptr);
-    else free(ptr);
-}
-
-static void mundoSafeDeleteSized(void *ptr, size_t) {
-    mundoSafeFree(ptr);
-}
-
 static pthread_mutex_t sHookedGotMutex = PTHREAD_MUTEX_INITIALIZER;
 static std::vector<uintptr_t> sHookedGotBases;
 
@@ -754,25 +705,6 @@ static int phdrPltCallback(struct dl_phdr_info *info, size_t, void *) {
     }
     if (rela && relaSz > 0) {
         patchDynamicRelocs(info->dlpi_addr, rela, relaSz / sizeof(ElfW(Rela)), symtab, strtab, hooks, hookCount, pageSize);
-    }
-
-    // Apply HeapGuard only to anti-cheat/protection libs (never libUE4.so)
-    if (strstr(info->dlpi_name, "libanogs") != nullptr ||
-        strstr(info->dlpi_name, "libtersafe") != nullptr) {
-        PltHookEntry heapHooks[] = {
-            {"free", reinterpret_cast<void *>(mundoSafeFree), nullptr},
-            {"_ZdlPv", reinterpret_cast<void *>(mundoSafeFree), nullptr},
-            {"_ZdaPv", reinterpret_cast<void *>(mundoSafeFree), nullptr},
-            {"_ZdlPvm", reinterpret_cast<void *>(mundoSafeDeleteSized), nullptr},
-            {"_ZdaPvm", reinterpret_cast<void *>(mundoSafeDeleteSized), nullptr},
-        };
-        size_t heapHookCount = sizeof(heapHooks) / sizeof(heapHooks[0]);
-        if (jmprel && pltRelSz > 0) {
-            patchDynamicRelocs(info->dlpi_addr, jmprel, pltRelSz / sizeof(ElfW(Rela)), symtab, strtab, heapHooks, heapHookCount, pageSize);
-        }
-        if (rela && relaSz > 0) {
-            patchDynamicRelocs(info->dlpi_addr, rela, relaSz / sizeof(ElfW(Rela)), symtab, strtab, heapHooks, heapHookCount, pageSize);
-        }
     }
     return 0;
 }
