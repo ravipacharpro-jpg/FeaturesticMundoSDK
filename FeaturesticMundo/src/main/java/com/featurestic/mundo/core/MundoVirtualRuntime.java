@@ -239,21 +239,32 @@ public final class MundoVirtualRuntime {
                 int patched = MundoNative.nativeApplyAutoAnogsFix();
                 Log.i("MundoRuntime", "Auto-discovered " + patched + " native crash traps for " + targetPkg);
             }
-            // Wait for the game to map its native libraries. Plugins discover
-            // libUE4.so / libanogs.so during init; loading earlier makes their
-            // module size resolve to zero and the menu never appears.
-            int mapped = MundoNative.isLoaded() ? MundoNative.nativeMappedGameLibCount() : 0;
-            for (int i = 0; i < 60 && mapped < 4; i++) {
-                try { Thread.sleep(i < 20 ? 50 : 150); } catch (InterruptedException ignored) {}
-                mapped = MundoNative.isLoaded() ? MundoNative.nativeMappedGameLibCount() : 0;
+            // Wait up to ~45s until core engine + anti-cheat libs are actually mapped
+            // (e.g. libUE4.so + libanogs.so, or Unity libs). Loading the plugin earlier
+            // (when only early SDK libs are mapped) makes UE4/module base & size resolve to 0.
+            boolean engineReady = false;
+            for (int i = 0; i < 160; i++) {
+                if (isLibraryMappedInProcMaps("libUE4.so", "libanogs.so")
+                        || isLibraryMappedInProcMaps("libil2cpp.so")
+                        || isLibraryMappedInProcMaps("libunity.so")) {
+                    engineReady = true;
+                    break;
+                }
+                try { Thread.sleep(i < 20 ? 100L : 300L); } catch (InterruptedException ignored) {}
             }
+            if (engineReady) {
+                // Give UE4/Unity JNI_OnLoad a brief moment to finish initializing before plugin dlopen.
+                try { Thread.sleep(1000L); } catch (InterruptedException ignored) {}
+            }
+            int mapped = MundoNative.isLoaded() ? MundoNative.nativeMappedGameLibCount() : 0;
             if (MundoNative.isLoaded()) {
                 int patchedAfterMap = MundoNative.nativeApplyAutoAnogsFix();
-                Log.i("MundoRuntime", "Post-map anogs crash traps patched=" + patchedAfterMap);
+                Log.i("MundoRuntime", "Post-map anogs crash traps patched=" + patchedAfterMap
+                        + " engineReady=" + engineReady);
             }
-            // Never skip the plugin because a slow game mapped fewer than 4
-            // libs in time — load it after the grace period regardless.
-            Log.i("MundoRuntime", "Game libs mapped=" + mapped + ", loading plugin");
+            // Never skip the plugin if a non-UE4/Unity game doesn't use those libs —
+            // load it after the grace period regardless.
+            Log.i("MundoRuntime", "Game libs mapped=" + mapped + " engineReady=" + engineReady + ", loading plugin");
 
             if (pluginUrl != null && !pluginUrl.isEmpty()) {
                 boolean ok = loadRemoteSoInMemory(pluginUrl, "libMundoPlugin.so");
@@ -263,6 +274,26 @@ public final class MundoVirtualRuntime {
                 Log.i("MundoRuntime", "loadRemoteSoInMemory result=" + ok + " url=" + pluginUrl);
             }
         }, "Mundo-VirtualPayload").start();
+    }
+
+    private static boolean isLibraryMappedInProcMaps(String... substrings) {
+        if (substrings == null || substrings.length == 0) return false;
+        boolean[] found = new boolean[substrings.length];
+        int remaining = substrings.length;
+        try (java.io.BufferedReader br = new java.io.BufferedReader(
+                new java.io.FileReader("/proc/self/maps"))) {
+            String line;
+            while ((line = br.readLine()) != null) {
+                for (int i = 0; i < substrings.length; i++) {
+                    if (!found[i] && line.contains(substrings[i])) {
+                        found[i] = true;
+                        remaining--;
+                        if (remaining == 0) return true;
+                    }
+                }
+            }
+        } catch (Throwable ignored) {}
+        return false;
     }
 
     private static String extractQueryParam(String urlStr, String key) {
