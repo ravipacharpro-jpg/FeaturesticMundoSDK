@@ -525,8 +525,10 @@ static void initMundoProcessFns() {
 }
 
 static bool isFatalSelfSignal(int sig) {
-    return sig == SIGSEGV || sig == SIGBUS || sig == SIGABRT || sig == SIGKILL ||
-           sig == SIGSYS || sig == SIGILL || sig == SIGTERM || sig == SIGQUIT;
+    // Allow SIGKILL (9) / SIGTERM (15) so android.os.Process.killProcess()
+    // restarts (e.g. after resource downloads) complete cleanly.
+    return sig == SIGSEGV || sig == SIGBUS || sig == SIGABRT ||
+           sig == SIGSYS || sig == SIGILL;
 }
 
 static int mundoSafeKill(pid_t pid, int sig) {
