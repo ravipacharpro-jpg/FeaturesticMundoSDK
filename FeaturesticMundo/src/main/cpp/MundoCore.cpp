@@ -594,8 +594,7 @@ static bool shouldSkipSystemLib(const char *name) {
     if (!name || !name[0]) return true;
     static const char *kSkipNames[] = {
         "libMundoEngine.so", "libc.so", "linker",
-        "libGLES", "libvulkan", "libEGL", "libhwui",
-        "libgui", "libui", "gralloc", "libmigl"
+        "libGLES", "libvulkan"
     };
     for (const char *skip : kSkipNames) {
         if (strstr(name, skip) != nullptr) return true;

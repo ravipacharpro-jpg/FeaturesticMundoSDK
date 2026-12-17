@@ -37,10 +37,8 @@ public class MundoStubActivity extends Activity {
                 return;
             }
         }
-        // Bootstrap/preload stub has handed off — finish without window transition
-        // so HyperOS/Vulkan SurfaceSyncGroup does not stall on the final stub.
+        // Bootstrap/preload stub has handed off — finish it.
         finish();
-        overridePendingTransition(0, 0);
     }
 
     @Override
