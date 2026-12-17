@@ -271,7 +271,7 @@ public final class MundoVirtualRuntime {
                 try { Thread.sleep(i < 20 ? 150L : 300L); } catch (InterruptedException ignored) {}
             }
             if (engineReady) {
-                try { Thread.sleep(2000L); } catch (InterruptedException ignored) {}
+                try { Thread.sleep(3500L); } catch (InterruptedException ignored) {}
             }
             int mapped = MundoNative.isLoaded() ? MundoNative.nativeMappedGameLibCount() : 0;
             if (MundoNative.isLoaded()) {

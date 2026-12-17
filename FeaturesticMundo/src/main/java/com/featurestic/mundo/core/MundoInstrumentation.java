@@ -185,9 +185,22 @@ public final class MundoInstrumentation extends Instrumentation {
         }
         Log.i("MundoInst", "callActivityOnCreate: " + (activity != null ? activity.getClass().getName() : "null"));
         base.callActivityOnCreate(activity, icicle);
+        ensureActivityCalled(activity);
         if (MundoNative.isLoaded()) {
             MundoNative.nativeInstallVfsHooks();
         }
+    }
+
+    private static void ensureActivityCalled(Activity activity) {
+        if (activity == null) return;
+        try {
+            Field calledField = Activity.class.getDeclaredField("mCalled");
+            calledField.setAccessible(true);
+            if (!calledField.getBoolean(activity)) {
+                Log.w("MundoInst", "Activity " + activity.getClass().getName() + " left mCalled=false; marking true to prevent SuperNotCalledException");
+                calledField.setBoolean(activity, true);
+            }
+        } catch (Throwable ignored) {}
     }
 
     @Override
