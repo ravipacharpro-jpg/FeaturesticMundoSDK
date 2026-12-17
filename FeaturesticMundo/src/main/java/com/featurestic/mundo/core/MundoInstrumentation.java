@@ -196,6 +196,9 @@ public final class MundoInstrumentation extends Instrumentation {
             MundoNative.nativeInstallVfsHooks();
         }
         base.callActivityOnResume(activity);
+        if (activity != null) {
+            MundoVirtualRuntime.onVirtualActivityResumed(activity.getClass().getName());
+        }
         if (MundoStreamproofGuard.isEnabled() && activity != null) {
             MundoStreamproofGuard.applyNow(activity);
         }

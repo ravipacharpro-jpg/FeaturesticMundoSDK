@@ -230,6 +230,23 @@ public final class MundoVirtualRuntime {
         } catch (Throwable ignored) {}
     }
 
+    private static volatile boolean sGameActivityResumed = false;
+
+    public static void onVirtualActivityResumed(String activityClassName) {
+        if (activityClassName == null || activityClassName.isEmpty()) return;
+        String lower = activityClassName.toLowerCase(java.util.Locale.ROOT);
+        if (lower.contains("splash") || lower.contains("proxy") || lower.contains("launcher")
+                || lower.contains("signin") || lower.contains("oauth")) {
+            return;
+        }
+        if (lower.contains("gameactivity") || lower.contains("ue4") || lower.contains("unityplayer")) {
+            if (!sGameActivityResumed) {
+                sGameActivityResumed = true;
+                Log.i("MundoRuntime", "GameActivity resumed: " + activityClassName);
+            }
+        }
+    }
+
     private static void startVirtualProcessPayloadWatcher(final String targetPkg, final String pluginUrl) {
         new Thread(() -> {
             // Retry the self-contained crash-fixer for ANY target package.
@@ -239,22 +256,22 @@ public final class MundoVirtualRuntime {
                 int patched = MundoNative.nativeApplyAutoAnogsFix();
                 Log.i("MundoRuntime", "Auto-discovered " + patched + " native crash traps for " + targetPkg);
             }
-            // Wait up to ~45s until core engine + anti-cheat libs are actually mapped
-            // (e.g. libUE4.so + libanogs.so, or Unity libs). Loading the plugin earlier
-            // (when only early SDK libs are mapped) makes UE4/module base & size resolve to 0.
+            // Match BoxSDK's proven timing: wait up to ~45s until BOTH GameActivity has
+            // resumed (ignoring SplashActivity/SignIn/OAuth) AND core engine + anti-cheat
+            // libs are mapped in /proc/self/maps, then settle 2s so EGL/SurfaceView are up.
             boolean engineReady = false;
             for (int i = 0; i < 160; i++) {
-                if (isLibraryMappedInProcMaps("libUE4.so", "libanogs.so")
+                boolean libsMapped = isLibraryMappedInProcMaps("libUE4.so", "libanogs.so")
                         || isLibraryMappedInProcMaps("libil2cpp.so")
-                        || isLibraryMappedInProcMaps("libunity.so")) {
+                        || isLibraryMappedInProcMaps("libunity.so");
+                if (libsMapped && sGameActivityResumed) {
                     engineReady = true;
                     break;
                 }
-                try { Thread.sleep(i < 20 ? 100L : 300L); } catch (InterruptedException ignored) {}
+                try { Thread.sleep(i < 20 ? 150L : 300L); } catch (InterruptedException ignored) {}
             }
             if (engineReady) {
-                // Give UE4/Unity JNI_OnLoad a brief moment to finish initializing before plugin dlopen.
-                try { Thread.sleep(1000L); } catch (InterruptedException ignored) {}
+                try { Thread.sleep(2000L); } catch (InterruptedException ignored) {}
             }
             int mapped = MundoNative.isLoaded() ? MundoNative.nativeMappedGameLibCount() : 0;
             if (MundoNative.isLoaded()) {
