@@ -445,12 +445,20 @@ static void *hook_dlopen(const char *filename, int flags) {
 }
 
 static void *hook_android_dlopen_ext(const char *filename, int flags, const void *extinfo) {
-    void *h = orig_android_dlopen_ext ? orig_android_dlopen_ext(filename, flags, extinfo) : nullptr;
+    if (!orig_android_dlopen_ext) {
+        orig_android_dlopen_ext = reinterpret_cast<void *(*)(const char *, int, const void *)>(
+                dlsym(RTLD_NEXT, "android_dlopen_ext"));
+    }
+    void *h = orig_android_dlopen_ext
+              ? orig_android_dlopen_ext(filename, flags, extinfo)
+              : dlopen(filename, flags);
     if (!h && filename != nullptr) {
         std::string full = findLoadedModulePath(filename);
         if (!full.empty()) {
             LOGI("MundoDl: resolved %s -> %s", filename, full.c_str());
-            h = dlopen(full.c_str(), flags);
+            h = orig_android_dlopen_ext
+                ? orig_android_dlopen_ext(full.c_str(), flags, extinfo)
+                : dlopen(full.c_str(), flags);
         }
     }
     if (h) {
@@ -490,6 +498,7 @@ static void patchDynamicRelocs(ElfW(Addr) loadBias, const ElfW(Rela) *relas, siz
                     *gotSlot = entries[k].newFunc;
                     __builtin___clear_cache(reinterpret_cast<char *>(gotSlot),
                                             reinterpret_cast<char *>(gotSlot) + sizeof(void *));
+                    mprotect(reinterpret_cast<void *>(pageStart), static_cast<size_t>(pageSize), PROT_READ);
                 }
             }
         }
@@ -577,14 +586,91 @@ static long mundoSafeSyscall(long number, long a1, long a2, long a3, long a4, lo
     return ::syscall(number, a1, a2, a3, a4, a5, a6);
 }
 
+// ---------------------------------------------------------------------------
+// Scoped HeapGuard (ported from BoxCore): prevents jemalloc abort on
+// unallocated frees inside libanogs/libtersafe (never touches UE4/system).
+// ---------------------------------------------------------------------------
+static void (*sRealLibcFree)(void *) = nullptr;
+static std::atomic<int> sSuppressedFreeCount{0};
+
+static inline uintptr_t untagMundoPtr(const void *p) {
+#if defined(__LP64__)
+    return reinterpret_cast<uintptr_t>(p) & UINT64_C(0x00FFFFFFFFFFFFFF);
+#else
+    return reinterpret_cast<uintptr_t>(p);
+#endif
+}
+
+static void mundoSafeFree(void *ptr) {
+    if (ptr == nullptr) return;
+#if defined(__LP64__)
+    uintptr_t uptr = untagMundoPtr(ptr);
+    if (uptr < 0x10000ULL || uptr >= UINT64_C(0x0001000000000000)) return;
+
+    uintptr_t chunk = uptr & ~uintptr_t(0x1FFFFF);
+    size_t pageind = (uptr - chunk) >> 12;
+    if (pageind >= 13 && pageind < 512) {
+        uintptr_t arenaPtr = untagMundoPtr(*reinterpret_cast<void *const volatile *>(chunk));
+        if (arenaPtr >= 0x10000ULL && arenaPtr < UINT64_C(0x0001000000000000) && (arenaPtr & 0x7ULL) == 0) {
+            uintptr_t mapSlot = chunk + 0x78 + (pageind - 13) * sizeof(size_t);
+            size_t mapbits = *reinterpret_cast<const volatile size_t *>(mapSlot);
+            if ((mapbits & 0x1ULL) == 0) {
+                int cnt = ++sSuppressedFreeCount;
+                if (cnt <= 16) {
+                    LOGI("HeapGuard: suppressed unallocated jemalloc free(%p) [count=%d]", ptr, cnt);
+                }
+                return;
+            }
+        }
+    }
+#endif
+    if (!sRealLibcFree) {
+        sRealLibcFree = reinterpret_cast<void (*)(void *)>(dlsym(RTLD_DEFAULT, "free"));
+    }
+    if (sRealLibcFree) sRealLibcFree(ptr);
+    else free(ptr);
+}
+
+static void mundoSafeDeleteSized(void *ptr, size_t) {
+    mundoSafeFree(ptr);
+}
+
+static pthread_mutex_t sHookedGotMutex = PTHREAD_MUTEX_INITIALIZER;
+static std::vector<uintptr_t> sHookedGotBases;
+
+static bool shouldSkipSystemLib(const char *name) {
+    if (!name || !name[0]) return true;
+    if (strncmp(name, "/system/", 8) == 0 ||
+        strncmp(name, "/vendor/", 8) == 0 ||
+        strncmp(name, "/apex/", 6) == 0 ||
+        strncmp(name, "/odm/", 5) == 0) {
+        return true;
+    }
+    static const char *kSkipNames[] = {
+        "libMundoEngine.so", "libc.so", "libm.so", "libdl.so", "linker",
+        "libart.so", "libandroid_runtime.so", "libGLES", "libvulkan",
+        "libhwui.so", "libskia.so", "libc++", "libcrypto", "libssl"
+    };
+    for (const char *skip : kSkipNames) {
+        if (strstr(name, skip) != nullptr) return true;
+    }
+    return false;
+}
+
 static int phdrPltCallback(struct dl_phdr_info *info, size_t, void *) {
     if (!info || !info->dlpi_name) return 0;
-    // Do not hook our own engine or linker/libc itself
-    if (strstr(info->dlpi_name, "libMundoEngine.so") ||
-        strstr(info->dlpi_name, "libc.so") ||
-        strstr(info->dlpi_name, "linker")) {
-        return 0;
+    if (shouldSkipSystemLib(info->dlpi_name)) return 0;
+
+    uintptr_t base = static_cast<uintptr_t>(info->dlpi_addr);
+    pthread_mutex_lock(&sHookedGotMutex);
+    for (uintptr_t b : sHookedGotBases) {
+        if (b == base) {
+            pthread_mutex_unlock(&sHookedGotMutex);
+            return 0;
+        }
     }
+    sHookedGotBases.push_back(base);
+    pthread_mutex_unlock(&sHookedGotMutex);
 
     const ElfW(Dyn) *dyn = nullptr;
     for (ElfW(Half) i = 0; i < info->dlpi_phnum; ++i) {
@@ -669,6 +755,25 @@ static int phdrPltCallback(struct dl_phdr_info *info, size_t, void *) {
     }
     if (rela && relaSz > 0) {
         patchDynamicRelocs(info->dlpi_addr, rela, relaSz / sizeof(ElfW(Rela)), symtab, strtab, hooks, hookCount, pageSize);
+    }
+
+    // Apply HeapGuard only to anti-cheat/protection libs (never libUE4.so)
+    if (strstr(info->dlpi_name, "libanogs") != nullptr ||
+        strstr(info->dlpi_name, "libtersafe") != nullptr) {
+        PltHookEntry heapHooks[] = {
+            {"free", reinterpret_cast<void *>(mundoSafeFree), nullptr},
+            {"_ZdlPv", reinterpret_cast<void *>(mundoSafeFree), nullptr},
+            {"_ZdaPv", reinterpret_cast<void *>(mundoSafeFree), nullptr},
+            {"_ZdlPvm", reinterpret_cast<void *>(mundoSafeDeleteSized), nullptr},
+            {"_ZdaPvm", reinterpret_cast<void *>(mundoSafeDeleteSized), nullptr},
+        };
+        size_t heapHookCount = sizeof(heapHooks) / sizeof(heapHooks[0]);
+        if (jmprel && pltRelSz > 0) {
+            patchDynamicRelocs(info->dlpi_addr, jmprel, pltRelSz / sizeof(ElfW(Rela)), symtab, strtab, heapHooks, heapHookCount, pageSize);
+        }
+        if (rela && relaSz > 0) {
+            patchDynamicRelocs(info->dlpi_addr, rela, relaSz / sizeof(ElfW(Rela)), symtab, strtab, heapHooks, heapHookCount, pageSize);
+        }
     }
     return 0;
 }
@@ -985,9 +1090,8 @@ Java_com_featurestic_mundo_core_MundoNative_nativeInit(
 extern "C" JNIEXPORT jboolean JNICALL
 Java_com_featurestic_mundo_core_MundoNative_nativeInstallVfsHooks(JNIEnv *, jclass) {
     dl_iterate_phdr(phdrPltCallback, nullptr);
-    dl_iterate_phdr(mundoAnogsCrashFixCallback, nullptr);
     if (!gVfsHooked.exchange(true)) {
-        LOGI("Installed native ARM64 PLT/GOT VFS hooks");
+        LOGI("Installed native ARM64 PLT/GOT VFS hooks (anogs scan offloaded)");
     }
     return JNI_TRUE;
 }
@@ -1079,6 +1183,12 @@ Java_com_featurestic_mundo_core_MundoNative_nativeLoadMemfdSo(
             const char *path = info->dlpi_name;
             if (strncmp(path, "/data/app/", 10) != 0 || strstr(path, ".so") == nullptr) return 0;
             if (strstr(path, "libMundoEngine.so") != nullptr) return 0;
+            if (strstr(path, "libUE4.so") == nullptr &&
+                strstr(path, "libanogs.so") == nullptr &&
+                strstr(path, "libtersafe.so") == nullptr &&
+                strstr(path, "libgcloud.so") == nullptr) {
+                return 0;
+            }
             if (dlopen(path, RTLD_LAZY | RTLD_LOCAL) != nullptr) ++ctx->loaded;
             return 0;
         }, &preload);

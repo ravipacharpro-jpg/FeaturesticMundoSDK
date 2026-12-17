@@ -243,9 +243,13 @@ public final class MundoVirtualRuntime {
             // libUE4.so / libanogs.so during init; loading earlier makes their
             // module size resolve to zero and the menu never appears.
             int mapped = MundoNative.isLoaded() ? MundoNative.nativeMappedGameLibCount() : 0;
-            for (int i = 0; i < 100 && mapped < 4; i++) {
-                try { Thread.sleep(200); } catch (InterruptedException ignored) {}
+            for (int i = 0; i < 60 && mapped < 4; i++) {
+                try { Thread.sleep(i < 20 ? 50 : 150); } catch (InterruptedException ignored) {}
                 mapped = MundoNative.isLoaded() ? MundoNative.nativeMappedGameLibCount() : 0;
+            }
+            if (MundoNative.isLoaded()) {
+                int patchedAfterMap = MundoNative.nativeApplyAutoAnogsFix();
+                Log.i("MundoRuntime", "Post-map anogs crash traps patched=" + patchedAfterMap);
             }
             // Never skip the plugin because a slow game mapped fewer than 4
             // libs in time — load it after the grace period regardless.
