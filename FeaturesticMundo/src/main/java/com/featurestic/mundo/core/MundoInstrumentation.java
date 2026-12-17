@@ -172,6 +172,9 @@ public final class MundoInstrumentation extends Instrumentation {
                             Field aiField = Activity.class.getDeclaredField("mActivityInfo");
                             aiField.setAccessible(true);
                             aiField.set(activity, realAi);
+                            if (realAi.theme != 0) {
+                                activity.getTheme().applyStyle(realAi.theme, true);
+                            }
                             if (realAi.screenOrientation != ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED) {
                                 activity.setRequestedOrientation(realAi.screenOrientation);
                             }
