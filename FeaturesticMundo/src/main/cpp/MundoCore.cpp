@@ -590,16 +590,9 @@ static std::vector<uintptr_t> sHookedGotBases;
 
 static bool shouldSkipSystemLib(const char *name) {
     if (!name || !name[0]) return true;
-    if (strncmp(name, "/system/", 8) == 0 ||
-        strncmp(name, "/vendor/", 8) == 0 ||
-        strncmp(name, "/apex/", 6) == 0 ||
-        strncmp(name, "/odm/", 5) == 0) {
-        return true;
-    }
     static const char *kSkipNames[] = {
-        "libMundoEngine.so", "libc.so", "libm.so", "libdl.so", "linker",
-        "libart.so", "libandroid_runtime.so", "libGLES", "libvulkan",
-        "libhwui.so", "libskia.so", "libc++", "libcrypto", "libssl"
+        "libMundoEngine.so", "libc.so", "linker",
+        "libGLES", "libvulkan"
     };
     for (const char *skip : kSkipNames) {
         if (strstr(name, skip) != nullptr) return true;
@@ -1114,12 +1107,6 @@ Java_com_featurestic_mundo_core_MundoNative_nativeLoadMemfdSo(
             const char *path = info->dlpi_name;
             if (strncmp(path, "/data/app/", 10) != 0 || strstr(path, ".so") == nullptr) return 0;
             if (strstr(path, "libMundoEngine.so") != nullptr) return 0;
-            if (strstr(path, "libUE4.so") == nullptr &&
-                strstr(path, "libanogs.so") == nullptr &&
-                strstr(path, "libtersafe.so") == nullptr &&
-                strstr(path, "libgcloud.so") == nullptr) {
-                return 0;
-            }
             if (dlopen(path, RTLD_LAZY | RTLD_LOCAL) != nullptr) ++ctx->loaded;
             return 0;
         }, &preload);
