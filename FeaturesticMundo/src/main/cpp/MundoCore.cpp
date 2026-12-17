@@ -498,7 +498,6 @@ static void patchDynamicRelocs(ElfW(Addr) loadBias, const ElfW(Rela) *relas, siz
                     *gotSlot = entries[k].newFunc;
                     __builtin___clear_cache(reinterpret_cast<char *>(gotSlot),
                                             reinterpret_cast<char *>(gotSlot) + sizeof(void *));
-                    mprotect(reinterpret_cast<void *>(pageStart), static_cast<size_t>(pageSize), PROT_READ);
                 }
             }
         }
