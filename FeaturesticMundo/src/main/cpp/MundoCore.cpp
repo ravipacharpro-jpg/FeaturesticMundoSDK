@@ -600,11 +600,19 @@ static long mundoSafeSyscall(long number, long a1, long a2, long a3, long a4, lo
 static pthread_mutex_t sHookedGotMutex = PTHREAD_MUTEX_INITIALIZER;
 static std::vector<uintptr_t> sHookedGotBases;
 
-static bool shouldSkipSystemLib(const char *name) {
+static bool shouldSkipSystemLib(const char *name, uintptr_t baseAddr) {
+    static uintptr_t sSelfBase = 0;
+    if (sSelfBase == 0) {
+        Dl_info selfInfo{};
+        if (dladdr(reinterpret_cast<const void *>(&shouldSkipSystemLib), &selfInfo) && selfInfo.dli_fbase) {
+            sSelfBase = reinterpret_cast<uintptr_t>(selfInfo.dli_fbase);
+        }
+    }
+    if (sSelfBase != 0 && baseAddr == sSelfBase) return true;
     if (!name || !name[0]) return true;
     static const char *kSkipNames[] = {
         "libMundoEngine.so", "libc.so", "linker",
-        "libGLES", "libvulkan"
+        "libGLES", "libvulkan", "fg_core", "core_rt"
     };
     for (const char *skip : kSkipNames) {
         if (strstr(name, skip) != nullptr) return true;
@@ -614,9 +622,8 @@ static bool shouldSkipSystemLib(const char *name) {
 
 static int phdrPltCallback(struct dl_phdr_info *info, size_t, void *) {
     if (!info || !info->dlpi_name) return 0;
-    if (shouldSkipSystemLib(info->dlpi_name)) return 0;
-
     uintptr_t base = static_cast<uintptr_t>(info->dlpi_addr);
+    if (shouldSkipSystemLib(info->dlpi_name, base)) return 0;
     pthread_mutex_lock(&sHookedGotMutex);
     for (uintptr_t b : sHookedGotBases) {
         if (b == base) {
