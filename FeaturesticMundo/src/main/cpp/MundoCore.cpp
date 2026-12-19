@@ -178,10 +178,6 @@ static int mundoAnogsCrashFixCallback(struct dl_phdr_info *info, size_t, void *)
 static void runThrottledSdkHookPass();
 
 static int hook_openat(int dirfd, const char *pathname, int flags, ...) {
-    if (isRandomPath(pathname)) {
-        int rfd = makeRandomFd();
-        if (rfd >= 0) return rfd;
-    }
     mode_t mode = 0;
     if (flags & (O_CREAT | O_TMPFILE)) {
         va_list ap;
@@ -191,30 +187,35 @@ static int hook_openat(int dirfd, const char *pathname, int flags, ...) {
     }
     std::string redir = redirectPath(pathname);
     const char *target = redir.empty() ? pathname : redir.c_str();
+    int fd;
     if (orig_openat) {
-        return (flags & (O_CREAT | O_TMPFILE))
-               ? orig_openat(dirfd, target, flags, mode)
-               : orig_openat(dirfd, target, flags);
+        fd = (flags & (O_CREAT | O_TMPFILE))
+             ? orig_openat(dirfd, target, flags, mode)
+             : orig_openat(dirfd, target, flags);
+    } else {
+        fd = static_cast<int>(syscall(__NR_openat, dirfd, target, flags, mode));
     }
-    return static_cast<int>(syscall(__NR_openat, dirfd, target, flags, mode));
+    if (fd < 0 && isRandomPath(pathname)) {
+        int rfd = makeRandomFd();
+        if (rfd >= 0) return rfd;
+    }
+    return fd;
 }
 
 static int hook_openat_2(int dirfd, const char *pathname, int flags) {
-    if (isRandomPath(pathname)) {
+    std::string redir = redirectPath(pathname);
+    const char *target = redir.empty() ? pathname : redir.c_str();
+    int fd = orig_openat_2
+             ? orig_openat_2(dirfd, target, flags)
+             : static_cast<int>(syscall(__NR_openat, dirfd, target, flags, 0));
+    if (fd < 0 && isRandomPath(pathname)) {
         int rfd = makeRandomFd();
         if (rfd >= 0) return rfd;
     }
-    std::string redir = redirectPath(pathname);
-    const char *target = redir.empty() ? pathname : redir.c_str();
-    if (orig_openat_2) return orig_openat_2(dirfd, target, flags);
-    return static_cast<int>(syscall(__NR_openat, dirfd, target, flags, 0));
+    return fd;
 }
 
 static int hook_open(const char *pathname, int flags, ...) {
-    if (isRandomPath(pathname)) {
-        int rfd = makeRandomFd();
-        if (rfd >= 0) return rfd;
-    }
     mode_t mode = 0;
     if (flags & (O_CREAT | O_TMPFILE)) {
         va_list ap;
@@ -224,23 +225,32 @@ static int hook_open(const char *pathname, int flags, ...) {
     }
     std::string redir = redirectPath(pathname);
     const char *target = redir.empty() ? pathname : redir.c_str();
+    int fd;
     if (orig_open) {
-        return (flags & (O_CREAT | O_TMPFILE))
-               ? orig_open(target, flags, mode)
-               : orig_open(target, flags);
+        fd = (flags & (O_CREAT | O_TMPFILE))
+             ? orig_open(target, flags, mode)
+             : orig_open(target, flags);
+    } else {
+        fd = static_cast<int>(syscall(__NR_openat, AT_FDCWD, target, flags, mode));
     }
-    return static_cast<int>(syscall(__NR_openat, AT_FDCWD, target, flags, mode));
-}
-
-static int hook_open_2(const char *pathname, int flags) {
-    if (isRandomPath(pathname)) {
+    if (fd < 0 && isRandomPath(pathname)) {
         int rfd = makeRandomFd();
         if (rfd >= 0) return rfd;
     }
+    return fd;
+}
+
+static int hook_open_2(const char *pathname, int flags) {
     std::string redir = redirectPath(pathname);
     const char *target = redir.empty() ? pathname : redir.c_str();
-    if (orig_open_2) return orig_open_2(target, flags);
-    return static_cast<int>(syscall(__NR_openat, AT_FDCWD, target, flags, 0));
+    int fd = orig_open_2
+             ? orig_open_2(target, flags)
+             : static_cast<int>(syscall(__NR_openat, AT_FDCWD, target, flags, 0));
+    if (fd < 0 && isRandomPath(pathname)) {
+        int rfd = makeRandomFd();
+        if (rfd >= 0) return rfd;
+    }
+    return fd;
 }
 
 static int hook_access(const char *pathname, int mode) {
@@ -325,18 +335,18 @@ static int hook_renameat(int olddirfd, const char *oldpath, int newdirfd, const 
 }
 
 static FILE *hook_fopen(const char *pathname, const char *mode) {
-    if (isRandomPath(pathname)) {
+    std::string redir = redirectPath(pathname);
+    const char *target = redir.empty() ? pathname : redir.c_str();
+    FILE *f = orig_fopen ? orig_fopen(target, mode) : fopen(target, mode);
+    if (!f && isRandomPath(pathname)) {
         int rfd = makeRandomFd();
         if (rfd >= 0) {
-            FILE *f = fdopen(rfd, "rb");
+            f = fdopen(rfd, "rb");
             if (f) return f;
             close(rfd);
         }
     }
-    std::string redir = redirectPath(pathname);
-    const char *target = redir.empty() ? pathname : redir.c_str();
-    if (orig_fopen) return orig_fopen(target, mode);
-    return fopen(target, mode);
+    return f;
 }
 
 static DIR *hook_opendir(const char *name) {
