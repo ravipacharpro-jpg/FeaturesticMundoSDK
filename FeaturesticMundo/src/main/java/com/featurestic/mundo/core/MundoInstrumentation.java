@@ -174,6 +174,12 @@ public final class MundoInstrumentation extends Instrumentation {
                             aiField.set(activity, realAi);
                             if (realAi.theme != 0) {
                                 activity.getTheme().applyStyle(realAi.theme, true);
+                            } else {
+                                int appCompatTheme = activity.getResources().getIdentifier(
+                                        "Theme.AppCompat.NoActionBar", "style", targetPkg);
+                                if (appCompatTheme != 0) {
+                                    activity.getTheme().applyStyle(appCompatTheme, true);
+                                }
                             }
                             if (realAi.screenOrientation != ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED) {
                                 activity.setRequestedOrientation(realAi.screenOrientation);
@@ -204,6 +210,24 @@ public final class MundoInstrumentation extends Instrumentation {
                 calledField.setBoolean(activity, true);
             }
         } catch (Throwable ignored) {}
+    }
+
+    @Override
+    public void callActivityOnPostCreate(Activity activity, Bundle savedInstanceState) {
+        try {
+            base.callActivityOnPostCreate(activity, savedInstanceState);
+        } catch (Throwable t) {
+            String name = activity != null ? activity.getClass().getName() : "null";
+            Log.e("MundoInst", "callActivityOnPostCreate failed for " + name, t);
+            if (activity != null && !name.contains("GameActivity") && !name.contains("SplashActivity")) {
+                try {
+                    activity.finish();
+                } catch (Throwable ignored) {}
+                return;
+            }
+            if (t instanceof RuntimeException) throw (RuntimeException) t;
+            throw new RuntimeException(t);
+        }
     }
 
     @Override
