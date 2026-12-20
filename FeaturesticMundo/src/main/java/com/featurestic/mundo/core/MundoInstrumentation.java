@@ -207,6 +207,24 @@ public final class MundoInstrumentation extends Instrumentation {
     }
 
     @Override
+    public void callActivityOnStart(Activity activity) {
+        try {
+            base.callActivityOnStart(activity);
+        } catch (Throwable t) {
+            String name = activity != null ? activity.getClass().getName() : "null";
+            Log.e("MundoInst", "callActivityOnStart failed for " + name, t);
+            if (activity != null && !name.contains("GameActivity") && !name.contains("SplashActivity")) {
+                try {
+                    activity.finish();
+                } catch (Throwable ignored) {}
+                return;
+            }
+            if (t instanceof RuntimeException) throw (RuntimeException) t;
+            throw new RuntimeException(t);
+        }
+    }
+
+    @Override
     public void callActivityOnResume(Activity activity) {
         if (MundoNative.isLoaded()) {
             MundoNative.nativeInstallVfsHooks();
@@ -251,9 +269,7 @@ public final class MundoInstrumentation extends Instrumentation {
         }
     }
 
-    public ActivityResult execStartActivity(
-            Context who, IBinder contextThread, IBinder token, Activity target,
-            Intent intent, int requestCode, Bundle options) {
+    private Intent wrapOutboundIntent(Intent intent) {
         Intent dispatchIntent = intent;
         try {
             if (intent != null && !intent.hasExtra(MundoBinderProxy.EXTRA_REAL_INTENT)) {
@@ -300,8 +316,15 @@ public final class MundoInstrumentation extends Instrumentation {
                 }
             }
         } catch (Throwable t) {
-            Log.e("MundoInst", "execStartActivity wrap failed", t);
+            Log.e("MundoInst", "wrapOutboundIntent failed", t);
         }
+        return dispatchIntent;
+    }
+
+    public ActivityResult execStartActivity(
+            Context who, IBinder contextThread, IBinder token, Activity target,
+            Intent intent, int requestCode, Bundle options) {
+        Intent dispatchIntent = wrapOutboundIntent(intent);
         try {
             Method m = Instrumentation.class.getDeclaredMethod(
                     "execStartActivity",
@@ -310,7 +333,24 @@ public final class MundoInstrumentation extends Instrumentation {
             m.setAccessible(true);
             return (ActivityResult) m.invoke(base, who, contextThread, token, target, dispatchIntent, requestCode, options);
         } catch (Throwable t) {
-            Log.e("MundoInst", "execStartActivity invoke failed", t);
+            Log.e("MundoInst", "execStartActivity(Activity) invoke failed", t);
+            return null;
+        }
+    }
+
+    public ActivityResult execStartActivity(
+            Context who, IBinder contextThread, IBinder token, String target,
+            Intent intent, int requestCode, Bundle options) {
+        Intent dispatchIntent = wrapOutboundIntent(intent);
+        try {
+            Method m = Instrumentation.class.getDeclaredMethod(
+                    "execStartActivity",
+                    Context.class, IBinder.class, IBinder.class, String.class,
+                    Intent.class, int.class, Bundle.class);
+            m.setAccessible(true);
+            return (ActivityResult) m.invoke(base, who, contextThread, token, target, dispatchIntent, requestCode, options);
+        } catch (Throwable t) {
+            Log.e("MundoInst", "execStartActivity(String) invoke failed", t);
             return null;
         }
     }
