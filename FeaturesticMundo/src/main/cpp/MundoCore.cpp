@@ -612,7 +612,10 @@ static bool shouldSkipSystemLib(const char *name, uintptr_t baseAddr) {
     if (!name || !name[0]) return true;
     static const char *kSkipNames[] = {
         "libMundoEngine.so", "libc.so", "linker",
-        "libGLES", "libvulkan", "fg_core", "core_rt"
+        "libGLES", "libEGL", "libvulkan", "libhwui", "libskia",
+        "libui.so", "libgui.so", "libbinder", "libutils",
+        "/vendor/", "/odm/",
+        "fg_core", "core_rt"
     };
     for (const char *skip : kSkipNames) {
         if (strstr(name, skip) != nullptr) return true;
