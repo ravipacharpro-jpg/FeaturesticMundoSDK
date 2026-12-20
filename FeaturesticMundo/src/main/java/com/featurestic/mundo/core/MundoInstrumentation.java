@@ -269,12 +269,13 @@ public final class MundoInstrumentation extends Instrumentation {
         }
     }
 
-    private Intent wrapOutboundIntent(Intent intent) {
+    private Intent wrapOutboundIntent(Context who, Intent intent) {
         Intent dispatchIntent = intent;
         try {
             if (intent != null && !intent.hasExtra(MundoBinderProxy.EXTRA_REAL_INTENT)) {
                 ComponentName cn = intent.getComponent();
                 String intentPkg = cn != null ? cn.getPackageName() : intent.getPackage();
+                boolean nonActivityCaller = !(who instanceof Activity);
                 // Google sign-in must be checked BEFORE the virtual-target wrap:
                 // SignInHubActivity is a gms class registered under the guest package.
                 if (isGoogleSignInIntent(intent, intentPkg, cn)) {
@@ -290,6 +291,9 @@ public final class MundoInstrumentation extends Instrumentation {
                     if (scopes != null && !scopes.isEmpty()) {
                         gAuth.putExtra("mundo_google_scopes", scopes);
                     }
+                    if (nonActivityCaller) {
+                        gAuth.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                    }
                     dispatchIntent = gAuth;
                     Log.i("MundoInst", "execStartActivity routed Google Sign-In to MundoGoogleAuthActivity");
                 } else if (targetPkg != null && targetPkg.equals(intentPkg)) {
@@ -299,8 +303,11 @@ public final class MundoInstrumentation extends Instrumentation {
                             "com.featurestic.mundo.manifest.MundoStubActivity$P" + slot);
                     wrapped.putExtra(MundoBinderProxy.EXTRA_REAL_INTENT, intent);
                     wrapped.addFlags(Intent.FLAG_ACTIVITY_NO_ANIMATION);
+                    if (nonActivityCaller || (intent.getFlags() & Intent.FLAG_ACTIVITY_NEW_TASK) != 0) {
+                        wrapped.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_MULTIPLE_TASK);
+                    }
                     dispatchIntent = wrapped;
-                    Log.i("MundoInst", "execStartActivity wrapped virtual target: " + cn);
+                    Log.i("MundoInst", "execStartActivity wrapped virtual target: " + cn + " nonAct=" + nonActivityCaller);
                 } else if (Intent.ACTION_VIEW.equals(intent.getAction()) && intent.getData() != null) {
                     String scheme = intent.getData().getScheme();
                     String host = intent.getData().getHost();
@@ -310,6 +317,9 @@ public final class MundoInstrumentation extends Instrumentation {
                         web.setClassName(hostPkg, "com.featurestic.mundo.manifest.MundoOAuthWebActivity");
                         web.putExtra("mundo_oauth_url", intent.getDataString());
                         web.putExtra(MundoBinderProxy.EXTRA_TARGET_PKG, targetPkg);
+                        if (nonActivityCaller) {
+                            web.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                        }
                         dispatchIntent = web;
                         Log.i("MundoInst", "execStartActivity routed OAuth URL to MundoOAuthWebActivity: " + host);
                     }
@@ -324,7 +334,7 @@ public final class MundoInstrumentation extends Instrumentation {
     public ActivityResult execStartActivity(
             Context who, IBinder contextThread, IBinder token, Activity target,
             Intent intent, int requestCode, Bundle options) {
-        Intent dispatchIntent = wrapOutboundIntent(intent);
+        Intent dispatchIntent = wrapOutboundIntent(who, intent);
         try {
             Method m = Instrumentation.class.getDeclaredMethod(
                     "execStartActivity",
@@ -341,7 +351,7 @@ public final class MundoInstrumentation extends Instrumentation {
     public ActivityResult execStartActivity(
             Context who, IBinder contextThread, IBinder token, String target,
             Intent intent, int requestCode, Bundle options) {
-        Intent dispatchIntent = wrapOutboundIntent(intent);
+        Intent dispatchIntent = wrapOutboundIntent(who, intent);
         try {
             Method m = Instrumentation.class.getDeclaredMethod(
                     "execStartActivity",
